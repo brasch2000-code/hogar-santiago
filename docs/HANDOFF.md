@@ -14,7 +14,8 @@ Documento de traspaso autocontenido para continuar el desarrollo en una nueva co
 * `cc63399` — Fase 3: Mis Propiedades (Pieza B), comparador lado a lado (hasta 3) con gráfico radar SVG, pros/contras automáticos y generador de informe PDF (`jspdf` + `jspdf-autotable`).
 * `92c5dd9` — Integración de **1.340 jardines infantiles y salas cuna** (`639` con sala cuna) en Educación (`65%` colegios + `35%` jardines/SC), capa rosa en el mapa, ficha, comparador, PDF y PostGIS.
 * `396d4d1` — Integración de **calidad académica de colegios (PAES 2026 + SNED 2026–2027 base SIMCE)** sobre `1.561 / 1.610` colegios regulares K-12 (`97,0%`, `r = 0,815`), capa coloreada por calidad, mapa de calor `score_calidad_colegios`, ficha, comparador, PDF y PostGIS.
-* *(este commit)* — Integración de **sectorización micro de seguridad (Carabineros S.T.O.P. 12m + Plan Cuadrante RM en ficha)**: modulación intra-comunal `±15 pts` en torno al ancla ENUSC+CEAD, asignación de Cuadrante/Comisaría en ficha/comparador/PDF (sin capa visual de cuadrantes en el mapa) y PostGIS.
+* `0cb991c` — Integración de **sectorización micro de seguridad (Carabineros S.T.O.P. 12m + Plan Cuadrante RM en ficha)**: modulación intra-comunal `±15 pts` en torno al ancla ENUSC+CEAD, asignación de Cuadrante/Comisaría en ficha/comparador/PDF (sin capa visual de cuadrantes en el mapa) y PostGIS.
+* *(este commit)* — Regla de continuidad del proyecto en `GEMINI.md` (y regla global en `~/.gemini/GEMINI.md`) para dejar siempre todo verificado, documentado y commiteado al terminar cada cambio.
 
 **Últimas verificaciones:**
 * `python pipeline/src/03_validate.py` → `VALIDACIÓN EXITOSA` (todos los checks en `[OK]`, `hexagons_gran_santiago.geojson` = `4,66 MB`).
@@ -51,6 +52,7 @@ npm run build
 ## 3. Mapa de Archivos Clave
 ```text
 d:\Hogar\
+├── GEMINI.md                            # Regla de continuidad del proyecto (siempre listo para otro chat)
 ├── docs\
 │   ├── ARQUITECTURA.md                  # Diseño, dimensiones, precios y roadmap
 │   └── HANDOFF.md                       # Este documento
