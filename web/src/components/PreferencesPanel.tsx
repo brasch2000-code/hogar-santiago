@@ -1,6 +1,7 @@
 "use client";
 
-import { RotateCcw } from "lucide-react";
+import { useState } from "react";
+import { Bookmark, Cloud, HardDrive, RotateCcw, X } from "lucide-react";
 import {
   DEFAULT_PREFERENCES,
   PROFILE_PRESETS,
@@ -10,16 +11,31 @@ import {
   formatUF,
   getNormalizedWeights,
 } from "@/lib/scoring";
-import type { Operacion, SearchPreferences, Tipologia } from "@/lib/types";
+import type { Operacion, SavedProfile, SearchPreferences, Tipologia } from "@/lib/types";
 
 interface PreferencesPanelProps {
   prefs: SearchPreferences;
   onChange: (next: SearchPreferences) => void;
   ufClpRef: number;
+  savedProfiles: SavedProfile[];
+  isCloudSynced: boolean;
+  onSaveProfile: (nombre: string) => void;
+  onApplyProfile: (profile: SavedProfile) => void;
+  onDeleteProfile: (id: string) => void;
 }
 
-export function PreferencesPanel({ prefs, onChange, ufClpRef }: PreferencesPanelProps) {
+export function PreferencesPanel({
+  prefs,
+  onChange,
+  ufClpRef,
+  savedProfiles,
+  isCloudSynced,
+  onSaveProfile,
+  onApplyProfile,
+  onDeleteProfile,
+}: PreferencesPanelProps) {
   const norm = getNormalizedWeights(prefs.pesos);
+  const [profileName, setProfileName] = useState("");
 
   const handleOperacion = (operacion: Operacion) => {
     if (operacion === prefs.operacion) return;
@@ -180,6 +196,86 @@ export function PreferencesPanel({ prefs, onChange, ufClpRef }: PreferencesPanel
             );
           })}
         </div>
+      </div>
+
+      {/* Mis perfiles guardados */}
+      <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/60 p-2.5">
+        <div className="flex items-center justify-between">
+          <span className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+            <Bookmark className="h-3 w-3" />
+            Mis perfiles guardados
+          </span>
+          <span
+            className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[9px] font-semibold ${
+              isCloudSynced
+                ? "bg-emerald-100 text-emerald-800"
+                : "bg-slate-200/80 text-slate-600"
+            }`}
+          >
+            {isCloudSynced ? <Cloud className="h-2.5 w-2.5" /> : <HardDrive className="h-2.5 w-2.5" />}
+            {isCloudSynced ? "Nube" : "Local"}
+          </span>
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const trimmed = profileName.trim();
+            if (!trimmed) return;
+            onSaveProfile(trimmed);
+            setProfileName("");
+          }}
+          className="flex gap-1.5"
+        >
+          <input
+            type="text"
+            value={profileName}
+            onChange={(e) => setProfileName(e.target.value)}
+            placeholder="Nombre del perfil (ej. Familia 2D)"
+            className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] text-slate-800 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none"
+          />
+          <button
+            type="submit"
+            disabled={!profileName.trim()}
+            className="shrink-0 rounded-lg bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-slate-900 disabled:opacity-40"
+          >
+            Guardar
+          </button>
+        </form>
+
+        {savedProfiles.length > 0 ? (
+          <div className="flex flex-wrap gap-1.5">
+            {savedProfiles.map((prof) => (
+              <span
+                key={prof.id}
+                className="inline-flex max-w-full items-center gap-1 rounded-full border border-slate-200 bg-white pl-2.5 pr-1 py-0.5 text-[11px] font-medium text-slate-700 shadow-2xs"
+              >
+                <button
+                  type="button"
+                  onClick={() => onApplyProfile(prof)}
+                  title={`${prof.operacion === "arriendo" ? "Arriendo" : "Compra"} · ${
+                    prof.tipologia === "depto" ? "Depto" : "Casa"
+                  } · ${prof.superficieM2} m²`}
+                  className="truncate hover:text-emerald-700"
+                >
+                  {prof.nombre}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onDeleteProfile(prof.id)}
+                  aria-label={`Eliminar perfil ${prof.nombre}`}
+                  className="rounded-full p-0.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+        ) : (
+          <p className="text-[10px] text-slate-500">
+            Guarda tu presupuesto, m² y pesos actuales para volver a aplicarlos con un clic.
+          </p>
+        )}
       </div>
 
       {/* Sliders de ponderación */}

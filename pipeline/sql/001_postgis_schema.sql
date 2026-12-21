@@ -1,8 +1,9 @@
 -- Esquema Supabase / PostGIS — Comparador Territorial Gran Santiago
--- Preparado para Fase 4 (migración desde archivos GeoJSON locales a Postgres + PostGIS).
+-- Fase 4: migración desde archivos GeoJSON locales a Postgres + PostGIS con RLS y RPC espacial.
 -- Script idempotente: puede ejecutarse múltiples veces sin perder estructura.
 
-create extension if not exists postgis;
+create schema if not exists extensions;
+create extension if not exists postgis with schema extensions;
 
 -- 1. Macro: 37 comunas del Gran Santiago
 create table if not exists public.comunas (
@@ -11,15 +12,18 @@ create table if not exists public.comunas (
   provincia text not null,
   region text not null default 'Región Metropolitana de Santiago',
   area_km2 numeric(10, 3),
-  geom geometry(MultiPolygon, 4326) not null,
-  centroide geometry(Point, 4326),
+  poblacion integer,
+  geom extensions.geometry(MultiPolygon, 4326) not null,
+  centroide extensions.geometry(Point, 4326),
   -- Métricas de seguridad (ENUSC INE SAE + CEAD)
   cead_periodo text,
   enusc_periodo text,
   enusc_vhdv_pct numeric(5, 2),
   delitos_total integer,
+  delitos_dmcs integer,
   delitos_tasa_100k numeric(10, 2),
   dmcs_tasa_100k numeric(10, 2),
+  violencia_tasa_100k numeric(10, 2),
   homicidios_tasa_100k numeric(8, 2),
   lesiones_graves_tasa_100k numeric(8, 2),
   score_enusc numeric(5, 2),
@@ -68,8 +72,8 @@ create index if not exists idx_comunas_geom on public.comunas using gist (geom);
 create table if not exists public.hexagons (
   hex_id text primary key,
   cod_comuna integer not null references public.comunas(cod_comuna) on delete cascade,
-  geom geometry(Polygon, 4326) not null,
-  centroide geometry(Point, 4326) not null,
+  geom extensions.geometry(Polygon, 4326) not null,
+  centroide extensions.geometry(Point, 4326) not null,
   -- Métricas espaciales reales
   metro_dist_m integer,
   metro_cercano text,
@@ -152,7 +156,7 @@ create table if not exists public.zone_prices (
   scope text not null check (scope in ('comuna', 'hexagon')),
   cod_comuna integer not null references public.comunas(cod_comuna) on delete cascade,
   hex_id text references public.hexagons(hex_id) on delete cascade,
-  fuente text not null,                      -- ej. 'referencia_pieza_a', 'sii_areas_homogeneas', 'cbr_licenciado'
+  fuente text not null,                      -- ej. 'referencia_pieza_a_sii_2026', 'cbr_licenciado'
   es_estimado_referencial boolean not null default true,
   periodo text not null,                     -- ej. '2026-12'
   uf_clp_referencia numeric(10, 2),
@@ -168,8 +172,14 @@ create table if not exists public.zone_prices (
 
 create index if not exists idx_zone_prices_lookup on public.zone_prices (scope, cod_comuna, periodo);
 create index if not exists idx_zone_prices_hex on public.zone_prices (hex_id) where hex_id is not null;
+create unique index if not exists uq_zone_prices_comuna
+  on public.zone_prices (cod_comuna, fuente, periodo)
+  where scope = 'comuna';
+create unique index if not exists uq_zone_prices_hexagon
+  on public.zone_prices (hex_id, fuente, periodo)
+  where scope = 'hexagon';
 
--- 4. Puntos de interés (Metro, Salud, Educación, Supermercados, Farmacias, Parques)
+-- 4. Puntos de interés (Metro, Salud, Educación, Parvularia, Supermercados, Farmacias, Parques)
 create table if not exists public.pois (
   poi_id text primary key,
   cod_comuna integer references public.comunas(cod_comuna) on delete set null,
@@ -177,11 +187,11 @@ create table if not exists public.pois (
     'metro', 'hospital_clinica', 'urgencia_sapu_sar', 'cesfam_consultorio',
     'colegio', 'parvularia', 'supermercado', 'farmacia', 'parque'
   )),
-  subcategoria text,                         -- ej. dependencia escolar o líneas de metro
+  subcategoria text,
   nombre text not null,
   fuente text not null,
   metadata jsonb not null default '{}'::jsonb,
-  geom geometry(Point, 4326) not null,
+  geom extensions.geometry(Point, 4326) not null,
   updated_at timestamptz not null default now()
 );
 
@@ -189,10 +199,10 @@ create index if not exists idx_pois_geom on public.pois using gist (geom);
 create index if not exists idx_pois_categoria on public.pois (categoria);
 create index if not exists idx_pois_cod_comuna on public.pois (cod_comuna);
 
--- 5. Pieza B: Propiedades evaluadas manualmente por el usuario (Fase 3)
+-- 5. Pieza B: Propiedades evaluadas manualmente por el usuario
 create table if not exists public.user_properties (
   id uuid primary key default gen_random_uuid(),
-  user_id uuid,                              -- auth.users.id cuando se active Supabase Auth
+  user_id uuid not null references auth.users(id) on delete cascade,
   titulo text not null,
   direccion text,
   operacion text not null check (operacion in ('arriendo', 'venta')),
@@ -206,27 +216,186 @@ create table if not exists public.user_properties (
   notas text,
   hex_id text references public.hexagons(hex_id) on delete set null,
   cod_comuna integer references public.comunas(cod_comuna) on delete set null,
-  geom geometry(Point, 4326) not null,
+  comuna text,
+  lon double precision not null,
+  lat double precision not null,
+  geom extensions.geometry(Point, 4326) not null,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
 create index if not exists idx_user_properties_geom on public.user_properties using gist (geom);
 create index if not exists idx_user_properties_user on public.user_properties (user_id);
+create index if not exists idx_user_properties_hex_id on public.user_properties (hex_id);
+create index if not exists idx_user_properties_cod_comuna on public.user_properties (cod_comuna);
+
+create or replace function public.sync_user_property_geom()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+begin
+  new.geom := extensions.st_setsrid(extensions.st_makepoint(new.lon, new.lat), 4326);
+  new.updated_at := now();
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_user_properties_sync_geom on public.user_properties;
+create trigger trg_user_properties_sync_geom
+  before insert or update on public.user_properties
+  for each row execute function public.sync_user_property_geom();
 
 -- 6. Perfiles y ponderaciones guardadas por usuario
 create table if not exists public.saved_profiles (
   id uuid primary key default gen_random_uuid(),
-  user_id uuid,
+  user_id uuid not null references auth.users(id) on delete cascade,
   nombre text not null,
   operacion text not null check (operacion in ('arriendo', 'venta')),
   tipologia text not null check (tipologia in ('depto', 'casa')),
   presupuesto_max numeric(14, 2),
   superficie_min_m2 numeric(8, 2),
-  pesos jsonb not null,                      -- {precio, seguridad, transporte, educacion, salud, servicios}
+  solo_en_presupuesto boolean not null default false,
+  pesos jsonb not null,
   zonas_favoritas jsonb not null default '[]'::jsonb,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
 create index if not exists idx_saved_profiles_user on public.saved_profiles (user_id);
+
+create or replace function public.touch_updated_at()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+begin
+  new.updated_at := now();
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_saved_profiles_touch on public.saved_profiles;
+create trigger trg_saved_profiles_touch
+  before update on public.saved_profiles
+  for each row execute function public.touch_updated_at();
+
+-- 7. Seguridad: RLS y Grants explícitos en todas las tablas de public
+alter table public.comunas enable row level security;
+alter table public.hexagons enable row level security;
+alter table public.zone_prices enable row level security;
+alter table public.pois enable row level security;
+alter table public.user_properties enable row level security;
+alter table public.saved_profiles enable row level security;
+
+-- Tablas territoriales: lectura pública (solo SELECT)
+grant select on public.comunas, public.hexagons, public.zone_prices, public.pois to anon, authenticated;
+
+drop policy if exists "public_read_comunas" on public.comunas;
+create policy "public_read_comunas" on public.comunas
+  for select to anon, authenticated using (true);
+
+drop policy if exists "public_read_hexagons" on public.hexagons;
+create policy "public_read_hexagons" on public.hexagons
+  for select to anon, authenticated using (true);
+
+drop policy if exists "public_read_zone_prices" on public.zone_prices;
+create policy "public_read_zone_prices" on public.zone_prices
+  for select to anon, authenticated using (true);
+
+drop policy if exists "public_read_pois" on public.pois;
+create policy "public_read_pois" on public.pois
+  for select to anon, authenticated using (true);
+
+-- Tablas privadas por usuario (CRUD solo sobre filas propias)
+revoke all on public.user_properties, public.saved_profiles from anon;
+grant select, insert, update, delete on public.user_properties, public.saved_profiles to authenticated;
+
+drop policy if exists "users_select_own_properties" on public.user_properties;
+create policy "users_select_own_properties" on public.user_properties
+  for select to authenticated
+  using ((select auth.uid()) = user_id);
+
+drop policy if exists "users_insert_own_properties" on public.user_properties;
+create policy "users_insert_own_properties" on public.user_properties
+  for insert to authenticated
+  with check ((select auth.uid()) = user_id);
+
+drop policy if exists "users_update_own_properties" on public.user_properties;
+create policy "users_update_own_properties" on public.user_properties
+  for update to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
+
+drop policy if exists "users_delete_own_properties" on public.user_properties;
+create policy "users_delete_own_properties" on public.user_properties
+  for delete to authenticated
+  using ((select auth.uid()) = user_id);
+
+drop policy if exists "users_select_own_profiles" on public.saved_profiles;
+create policy "users_select_own_profiles" on public.saved_profiles
+  for select to authenticated
+  using ((select auth.uid()) = user_id);
+
+drop policy if exists "users_insert_own_profiles" on public.saved_profiles;
+create policy "users_insert_own_profiles" on public.saved_profiles
+  for insert to authenticated
+  with check ((select auth.uid()) = user_id);
+
+drop policy if exists "users_update_own_profiles" on public.saved_profiles;
+create policy "users_update_own_profiles" on public.saved_profiles
+  for update to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
+
+drop policy if exists "users_delete_own_profiles" on public.saved_profiles;
+create policy "users_delete_own_profiles" on public.saved_profiles
+  for delete to authenticated
+  using ((select auth.uid()) = user_id);
+
+-- 8. Función RPC espacial: encontrar el hexágono más cercano a una coordenada
+create or replace function public.find_nearest_hexagon(
+  p_lon double precision,
+  p_lat double precision,
+  p_max_dist_m integer default 2500
+)
+returns table (
+  hex_id text,
+  cod_comuna integer,
+  comuna text,
+  metro_cercano text,
+  metro_dist_m integer,
+  dist_m numeric
+)
+language sql
+stable
+security invoker
+set search_path = ''
+as $$
+  select
+    h.hex_id,
+    h.cod_comuna,
+    c.nombre as comuna,
+    h.metro_cercano,
+    h.metro_dist_m,
+    round(
+      extensions.st_distance(
+        h.centroide::extensions.geography,
+        extensions.st_setsrid(extensions.st_makepoint(p_lon, p_lat), 4326)::extensions.geography
+      )::numeric,
+      1
+    ) as dist_m
+  from public.hexagons h
+  join public.comunas c on c.cod_comuna = h.cod_comuna
+  where extensions.st_dwithin(
+    h.centroide::extensions.geography,
+    extensions.st_setsrid(extensions.st_makepoint(p_lon, p_lat), 4326)::extensions.geography,
+    p_max_dist_m
+  )
+  order by h.centroide operator(extensions.<->) extensions.st_setsrid(extensions.st_makepoint(p_lon, p_lat), 4326)
+  limit 1;
+$$;
+
+grant execute on function public.find_nearest_hexagon(double precision, double precision, integer) to anon, authenticated;

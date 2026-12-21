@@ -18,6 +18,7 @@ import {
   findNearestHexagon,
   formatPropertyPrice,
   formatPropertyUnitPrice,
+  generateUuid,
   geocodeSantiagoAddress,
 } from "@/lib/properties";
 import { formatMeters, scoreBadgeClass } from "@/lib/scoring";
@@ -42,6 +43,7 @@ interface PropertiesPanelProps {
   compareFull: boolean;
   pickMode: boolean;
   pickedCoords: { lon: number; lat: number } | null;
+  isCloudSynced?: boolean;
   onSetPickMode: (active: boolean) => void;
   onSetPickedCoords: (coords: { lon: number; lat: number } | null) => void;
   onAddProperty: (prop: UserProperty) => void;
@@ -61,6 +63,7 @@ export function PropertiesPanel({
   compareFull,
   pickMode,
   pickedCoords,
+  isCloudSynced = false,
   onSetPickMode,
   onSetPickedCoords,
   onAddProperty,
@@ -141,7 +144,7 @@ export function PropertiesPanel({
     }
 
     const prop: UserProperty = {
-      id: `prop_${Date.now()}`,
+      id: generateUuid(),
       titulo: titulo.trim(),
       direccion: direccion.trim() || `${match.hex.comuna} (punto en mapa)`,
       operacion,
@@ -174,7 +177,9 @@ export function PropertiesPanel({
         <div>
           <h2 className="text-xs font-bold text-slate-900">Mis Propiedades (Pieza B)</h2>
           <p className="text-[10px] text-slate-500">
-            Guardadas en este navegador · comparadas vs. su sector
+            {isCloudSynced
+              ? "Sincronizadas en tu cuenta Supabase"
+              : "Guardadas en este navegador · inicia sesión para respaldo en la nube"}
           </p>
         </div>
         {!isFormVisible && (

@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { User } from "@supabase/supabase-js";
 import {
   Building2,
   SlidersHorizontal,
@@ -11,15 +12,30 @@ import {
   Scale,
   X,
   Crosshair,
+  Cloud,
+  LogOut,
+  LogIn,
+  HardDrive,
 } from "lucide-react";
 import { DEFAULT_PREFERENCES, evaluateZone } from "@/lib/scoring";
 import {
   evaluateUserProperty,
   findNearestHexagon,
+  generateUuid,
   getCompareItemTitle,
   loadStoredProperties,
   saveStoredProperties,
 } from "@/lib/properties";
+import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
+import {
+  deleteCloudProfile,
+  deleteCloudProperty,
+  loadStoredProfiles,
+  saveStoredProfiles,
+  syncLocalToCloud,
+  upsertCloudProfile,
+  upsertCloudProperty,
+} from "@/lib/cloudStorage";
 import type {
   CompareItem,
   ComunaProps,
@@ -31,6 +47,7 @@ import type {
   LayerVisibility,
   LoadedDatasets,
   PropertyEvaluation,
+  SavedProfile,
   ScaleMode,
   SearchPreferences,
   SelectedZone,
@@ -43,6 +60,7 @@ import { SantiagoMap } from "./SantiagoMap";
 import { MapOverlays } from "./MapOverlays";
 import { ZoneDetailDrawer } from "./ZoneDetailDrawer";
 import { ComparisonModal } from "./ComparisonModal";
+import { AuthModal } from "./AuthModal";
 
 async function fetchJson<T>(url: string): Promise<T> {
   const res = await fetch(url);
@@ -74,13 +92,126 @@ export function HogarExplorer() {
 
   // Fase 3: Mis Propiedades (Pieza B) + Comparador (máx. 3)
   const [userProperties, setUserProperties] = useState<UserProperty[]>([]);
+  const [savedProfiles, setSavedProfiles] = useState<SavedProfile[]>([]);
   const [pickMode, setPickMode] = useState(false);
   const [pickedCoords, setPickedCoords] = useState<{ lon: number; lat: number } | null>(null);
   const [compareList, setCompareList] = useState<CompareItem[]>([]);
   const [compareOpen, setCompareOpen] = useState(false);
 
+  // Fase 4: Supabase Auth opcional + persistencia nube
+  const supabaseEnabled = isSupabaseConfigured();
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [cloudSyncing, setCloudSyncing] = useState(false);
+  const [cloudNotice, setCloudNotice] = useState<string | null>(null);
+
+  const userPropertiesRef = useRef<UserProperty[]>([]);
+  const savedProfilesRef = useRef<SavedProfile[]>([]);
+  const datasetsRef = useRef<LoadedDatasets | null>(null);
+  const lastSyncedUserIdRef = useRef<string | null>(null);
+
   useEffect(() => {
-    setUserProperties(loadStoredProperties());
+    userPropertiesRef.current = userProperties;
+  }, [userProperties]);
+
+  useEffect(() => {
+    savedProfilesRef.current = savedProfiles;
+  }, [savedProfiles]);
+
+  useEffect(() => {
+    datasetsRef.current = datasets;
+  }, [datasets]);
+
+  useEffect(() => {
+    const initialProps = loadStoredProperties();
+    const initialProfiles = loadStoredProfiles();
+    userPropertiesRef.current = initialProps;
+    savedProfilesRef.current = initialProfiles;
+    setUserProperties(initialProps);
+    setSavedProfiles(initialProfiles);
+  }, []);
+
+  useEffect(() => {
+    if (!cloudNotice) return;
+    const t = window.setTimeout(() => setCloudNotice(null), 4500);
+    return () => window.clearTimeout(t);
+  }, [cloudNotice]);
+
+  const runCloudSync = useCallback(async (user: User) => {
+    const client = getSupabaseClient();
+    if (!client) return;
+    if (lastSyncedUserIdRef.current === user.id) return;
+    lastSyncedUserIdRef.current = user.id;
+    setCloudSyncing(true);
+    try {
+      const result = await syncLocalToCloud(
+        client,
+        user.id,
+        userPropertiesRef.current,
+        savedProfilesRef.current,
+        datasetsRef.current?.hexagons
+      );
+      setUserProperties(result.properties);
+      saveStoredProperties(result.properties);
+      setSavedProfiles(result.profiles);
+      saveStoredProfiles(result.profiles);
+
+      const parts: string[] = [];
+      if (result.uploadedProps > 0) parts.push(`${result.uploadedProps} prop.`);
+      if (result.uploadedProfiles > 0) parts.push(`${result.uploadedProfiles} perf.`);
+      setCloudNotice(
+        parts.length > 0
+          ? `Sincronizado con la nube (+${parts.join(", ")})`
+          : "Datos sincronizados desde la nube"
+      );
+    } catch (err) {
+      lastSyncedUserIdRef.current = null;
+      setCloudNotice(
+        err instanceof Error
+          ? `No se pudo sincronizar con Supabase: ${err.message}`
+          : "No se pudo sincronizar con Supabase."
+      );
+    } finally {
+      setCloudSyncing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const client = getSupabaseClient();
+    if (!client) return;
+
+    let active = true;
+    client.auth.getUser().then(({ data }) => {
+      if (!active) return;
+      const user = data.user ?? null;
+      setAuthUser(user);
+      if (user) {
+        void runCloudSync(user);
+      }
+    });
+
+    const { data: sub } = client.auth.onAuthStateChange((event, session) => {
+      if (!active) return;
+      const user = session?.user ?? null;
+      setAuthUser(user);
+      if (event === "SIGNED_IN" && user) {
+        void runCloudSync(user);
+      } else if (event === "SIGNED_OUT") {
+        lastSyncedUserIdRef.current = null;
+        setCloudNotice("Sesión cerrada (modo local)");
+      }
+    });
+
+    return () => {
+      active = false;
+      sub.subscription.unsubscribe();
+    };
+  }, [runCloudSync]);
+
+  const handleSignOut = useCallback(async () => {
+    const client = getSupabaseClient();
+    if (!client) return;
+    await client.auth.signOut();
   }, []);
 
   useEffect(() => {
@@ -251,39 +382,115 @@ export function HogarExplorer() {
     saveStoredProperties(next);
   }, []);
 
+  const persistProfiles = useCallback((next: SavedProfile[]) => {
+    setSavedProfiles(next);
+    saveStoredProfiles(next);
+  }, []);
+
+  const handleSaveProfile = useCallback(
+    (nombre: string) => {
+      const profile: SavedProfile = {
+        id: generateUuid(),
+        nombre: nombre.trim(),
+        operacion: prefs.operacion,
+        tipologia: prefs.tipologia,
+        presupuestoMax: prefs.presupuestoMax,
+        superficieM2: prefs.superficieM2,
+        soloEnPresupuesto: prefs.soloEnPresupuesto,
+        pesos: { ...prefs.pesos },
+        zonasFavoritas: [],
+        createdAt: new Date().toISOString(),
+      };
+      const next = [profile, ...savedProfiles];
+      persistProfiles(next);
+      const client = getSupabaseClient();
+      if (client && authUser) {
+        void upsertCloudProfile(client, authUser.id, profile)
+          .then(() => setCloudNotice(`Perfil "${profile.nombre}" guardado en la nube`))
+          .catch(() => setCloudNotice("Guardado local (error al subir perfil a Supabase)"));
+      }
+    },
+    [prefs, savedProfiles, persistProfiles, authUser]
+  );
+
+  const handleApplyProfile = useCallback((profile: SavedProfile) => {
+    setPrefs({
+      operacion: profile.operacion,
+      tipologia: profile.tipologia,
+      presupuestoMax: profile.presupuestoMax,
+      superficieM2: profile.superficieM2,
+      soloEnPresupuesto: profile.soloEnPresupuesto,
+      pesos: { ...profile.pesos },
+    });
+  }, []);
+
+  const handleDeleteProfile = useCallback(
+    (id: string) => {
+      const next = savedProfiles.filter((p) => p.id !== id);
+      persistProfiles(next);
+      const client = getSupabaseClient();
+      if (client && authUser) {
+        void deleteCloudProfile(client, authUser.id, id).catch(() => {
+          setCloudNotice("Eliminado localmente (error al borrar en Supabase)");
+        });
+      }
+    },
+    [savedProfiles, persistProfiles, authUser]
+  );
+
   const handleAddProperty = useCallback(
     (prop: UserProperty) => {
       const next = [prop, ...userProperties];
       persistProperties(next);
+      const client = getSupabaseClient();
+      if (client && authUser) {
+        void upsertCloudProperty(client, authUser.id, prop).catch(() => {
+          setCloudNotice("Propiedad guardada local (error al subir a Supabase)");
+        });
+      }
       const hex = resolveHexForProperty(prop);
       if (hex) {
         setSelected({ kind: "property", id: prop.id, property: prop, hex });
         setFocusTarget({ lon: prop.lon, lat: prop.lat, zoom: 14.0, nonce: Date.now() });
       }
     },
-    [userProperties, persistProperties, resolveHexForProperty]
+    [userProperties, persistProperties, resolveHexForProperty, authUser]
   );
 
   const handleLoadSamples = useCallback(
     (samples: UserProperty[]) => {
       const next = [...samples, ...userProperties];
       persistProperties(next);
+      const client = getSupabaseClient();
+      if (client && authUser) {
+        for (const s of samples) {
+          void upsertCloudProperty(client, authUser.id, s).catch(() => {
+            setCloudNotice("Ejemplos guardados local (error al subir a Supabase)");
+          });
+        }
+      }
       const first = samples[0];
       if (first) {
         setFocusTarget({ lon: first.lon, lat: first.lat, zoom: 12.6, nonce: Date.now() });
       }
     },
-    [userProperties, persistProperties]
+    [userProperties, persistProperties, authUser]
   );
 
   const handleDeleteProperty = useCallback(
     (id: string) => {
       const next = userProperties.filter((p) => p.id !== id);
       persistProperties(next);
+      const client = getSupabaseClient();
+      if (client && authUser) {
+        void deleteCloudProperty(client, authUser.id, id).catch(() => {
+          setCloudNotice("Propiedad eliminada local (error al borrar en Supabase)");
+        });
+      }
       setCompareList((prev) => prev.filter((c) => c.key !== `property:${id}`));
       setSelected((prev) => (prev?.kind === "property" && prev.id === id ? null : prev));
     },
-    [userProperties, persistProperties]
+    [userProperties, persistProperties, authUser]
   );
 
   const handleSelectProperty = useCallback(
@@ -345,7 +552,7 @@ export function HogarExplorer() {
       <div className="flex h-screen flex-col items-center justify-center gap-3 bg-slate-50 p-6">
         <Loader2 className="h-8 w-8 animate-spin text-emerald-600" />
         <div className="text-sm font-medium text-slate-700">
-          Cargando Gran Santiago (37 comunas y 2.531 micro-zonas)...
+          Cargando Gran Santiago (37 comunas y 2.533 micro-zonas)...
         </div>
       </div>
     );
@@ -371,9 +578,47 @@ export function HogarExplorer() {
           <span className="hidden rounded-full bg-amber-50 px-2.5 py-0.5 font-medium text-amber-800 ring-1 ring-amber-200 md:inline">
             Precios referenciales (Pieza A) · UF ${ufClpRef.toLocaleString("es-CL")}
           </span>
-          <span className="rounded-full bg-slate-100 px-2 py-0.5 font-mono text-[10px] text-slate-600">
+          <span className="hidden rounded-full bg-slate-100 px-2 py-0.5 font-mono text-[10px] text-slate-600 sm:inline">
             ENUSC {datasets.metadata.enusc_periodo} + CEAD {datasets.metadata.cead_periodo}
           </span>
+          {supabaseEnabled ? (
+            authUser ? (
+              <div className="flex items-center gap-1.5 rounded-full bg-emerald-50 py-0.5 pl-2.5 pr-1 text-[11px] font-medium text-emerald-800 ring-1 ring-emerald-200">
+                {cloudSyncing ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                )}
+                <Cloud className="h-3 w-3" />
+                <span className="hidden max-w-[130px] truncate sm:inline">{authUser.email}</span>
+                <span className="sm:hidden">Nube</span>
+                <button
+                  type="button"
+                  onClick={() => void handleSignOut()}
+                  title="Cerrar sesión"
+                  aria-label="Cerrar sesión"
+                  className="ml-0.5 inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-700 ring-1 ring-emerald-200 transition hover:bg-slate-50"
+                >
+                  <LogOut className="h-2.5 w-2.5" />
+                  Salir
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setAuthModalOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-full bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-slate-800"
+              >
+                <LogIn className="h-3 w-3" />
+                Iniciar sesión
+              </button>
+            )
+          ) : (
+            <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600 ring-1 ring-slate-200">
+              <HardDrive className="h-3 w-3" />
+              Modo local
+            </span>
+          )}
         </div>
       </header>
 
@@ -424,7 +669,16 @@ export function HogarExplorer() {
 
           <div className="panel-scroll min-h-0 flex-1 overflow-y-auto p-3.5">
             {sidebarTab === "filtros" ? (
-              <PreferencesPanel prefs={prefs} onChange={setPrefs} ufClpRef={ufClpRef} />
+              <PreferencesPanel
+                prefs={prefs}
+                onChange={setPrefs}
+                ufClpRef={ufClpRef}
+                savedProfiles={savedProfiles}
+                isCloudSynced={Boolean(authUser)}
+                onSaveProfile={handleSaveProfile}
+                onApplyProfile={handleApplyProfile}
+                onDeleteProfile={handleDeleteProfile}
+              />
             ) : sidebarTab === "ranking" ? (
               <RankingList
                 comunaItems={comunaItems}
@@ -450,6 +704,7 @@ export function HogarExplorer() {
                 compareFull={compareFull}
                 pickMode={pickMode}
                 pickedCoords={pickedCoords}
+                isCloudSynced={Boolean(authUser)}
                 onSetPickMode={setPickMode}
                 onSetPickedCoords={setPickedCoords}
                 onAddProperty={handleAddProperty}
@@ -585,6 +840,19 @@ export function HogarExplorer() {
           if (next.length === 0) setCompareOpen(false);
         }}
       />
+
+      {/* Optional Supabase Auth modal */}
+      <AuthModal
+        open={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+      />
+
+      {/* Toast for cloud sync feedback */}
+      {cloudNotice && (
+        <div className="pointer-events-none fixed bottom-4 right-4 z-50 rounded-xl bg-slate-900/92 px-3.5 py-2 text-xs font-medium text-white shadow-lg backdrop-blur">
+          {cloudNotice}
+        </div>
+      )}
     </div>
   );
 }

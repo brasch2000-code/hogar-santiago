@@ -19,6 +19,17 @@ import type {
 
 export const STORAGE_KEY = "hogar_santiago_properties_v1";
 
+export function generateUuid(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === "x" ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
 const M_PER_DEG_LAT = 111320;
 const M_PER_DEG_LON = 111320 * Math.cos((-33.4489 * Math.PI) / 180);
 
@@ -359,11 +370,11 @@ export function createSampleProperties(
 
   const out: UserProperty[] = [];
   const now = new Date().toISOString();
-  seeds.forEach((s, idx) => {
+  seeds.forEach((s) => {
     const match = findNearestHexagon(s.lon, s.lat, hexagons);
     if (!match) return;
     out.push({
-      id: `prop_ejemplo_${Date.now()}_${idx}`,
+      id: generateUuid(),
       titulo: s.titulo,
       direccion: s.direccion,
       operacion: s.operacion,

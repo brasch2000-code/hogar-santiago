@@ -323,6 +323,19 @@ export interface UserProperty {
   createdAt: string;
 }
 
+export interface SavedProfile {
+  id: string;
+  nombre: string;
+  operacion: Operacion;
+  tipologia: Tipologia;
+  presupuestoMax: number;
+  superficieM2: number;
+  soloEnPresupuesto: boolean;
+  pesos: Record<WeightKey, number>;
+  zonasFavoritas: string[];
+  createdAt: string;
+}
+
 export type SelectedZone =
   | { kind: "comuna"; id: number; props: ComunaProps }
   | { kind: "micro"; id: string; props: HexagonProps }
