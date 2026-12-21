@@ -364,18 +364,62 @@ export function SantiagoMap({
       },
     });
 
-    // POIs: Educación
+    // POIs: Educación (coloreados por nivel de calidad PAES 2026 + SNED 2026-2027)
     map.addLayer({
       id: "pois-educacion-circle",
       type: "circle",
       source: "pois-educacion",
       layout: { visibility: "none" },
       paint: {
-        "circle-radius": ["interpolate", ["linear"], ["zoom"], 10, 2.3, 14, 4.2],
-        "circle-color": "#4f46e5",
+        "circle-radius": [
+          "interpolate",
+          ["linear"],
+          ["zoom"],
+          10,
+          [
+            "match",
+            ["get", "nivel_calidad"],
+            "Alto",
+            3.0,
+            "Medio-Alto",
+            2.6,
+            "Medio",
+            2.3,
+            "Bajo",
+            2.2,
+            1.8,
+          ],
+          14,
+          [
+            "match",
+            ["get", "nivel_calidad"],
+            "Alto",
+            5.6,
+            "Medio-Alto",
+            4.6,
+            "Medio",
+            4.0,
+            "Bajo",
+            3.8,
+            3.0,
+          ],
+        ],
+        "circle-color": [
+          "match",
+          ["get", "nivel_calidad"],
+          "Alto",
+          "#059669",
+          "Medio-Alto",
+          "#4f46e5",
+          "Medio",
+          "#d97706",
+          "Bajo",
+          "#e11d48",
+          "#94a3b8",
+        ],
         "circle-stroke-color": "#ffffff",
-        "circle-stroke-width": 0.8,
-        "circle-opacity": 0.82,
+        "circle-stroke-width": 0.9,
+        "circle-opacity": 0.88,
       },
     });
 
@@ -719,7 +763,25 @@ export function SantiagoMap({
       ],
       [
         "pois-educacion-circle",
-        (p) => [String(p.nombre), `Colegio · ${String(p.subcategoria || "")}`],
+        (p) => {
+          const depe = String(p.subcategoria || "");
+          const nivel = String(p.nivel_escolar || "");
+          const qTier = String(p.nivel_calidad || "Sin evaluación");
+          const parts = [depe, nivel].filter(Boolean);
+          if (typeof p.calidad_score === "number") {
+            parts.push(`Calidad ${qTier} (${Math.round(p.calidad_score)}/100)`);
+          } else {
+            parts.push(qTier);
+          }
+          if (typeof p.paes_prom === "number") {
+            parts.push(`PAES ${Math.round(p.paes_prom)}`);
+          }
+          if (typeof p.sned_efectiv === "number") {
+            const snedStr = `SNED ${p.sned_efectiv.toFixed(1).replace(".", ",")}`;
+            parts.push(p.sned_excelencia ? `${snedStr} · Exc. ${String(p.sned_excelencia)}` : snedStr);
+          }
+          return [String(p.nombre), parts.join(" · ")];
+        },
       ],
       [
         "pois-parvularia-circle",

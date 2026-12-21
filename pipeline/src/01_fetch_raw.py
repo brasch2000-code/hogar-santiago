@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import subprocess
 import sys
 import time
@@ -229,6 +230,118 @@ def fetch_parvularia(force: bool) -> bool:
     return ok_wfs
 
 
+def fetch_paes_2026(force: bool) -> bool:
+    print("\n3c) Calidad Escolar — PAES 2026 (MINEDUC Datos Abiertos, pre-agregado por RBD)")
+    dest_csv = RAW_DIR / "mineduc_paes_2026_rbd.csv"
+    if is_cached(dest_csv, force):
+        print(f"  [CACHE] {dest_csv.name} ({dest_csv.stat().st_size:,} bytes)")
+        return True
+
+    url = "https://datosabiertos.mineduc.cl/wp-content/uploads/2026/07/PAES-2026-Inscritos-Puntajes.rar"
+    rar_path = RAW_DIR / "PAES-2026-Inscritos-Puntajes.rar"
+    if not download_file(url, rar_path, force=force, timeout=180):
+        return False
+
+    tmp_dir = RAW_DIR / "_paes_tmp"
+    shutil.rmtree(tmp_dir, ignore_errors=True)
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        print(f"  [EXTRACT] tar -xf {rar_path.name} -> {tmp_dir.name}/")
+        res = subprocess.run(
+            ["tar", "-xf", str(rar_path), "-C", str(tmp_dir)],
+            capture_output=True,
+            text=True,
+        )
+        if res.returncode != 0:
+            print(f"  [ERR] tar PAES failed ({res.returncode}): {res.stderr.strip()[:250]}")
+            return False
+        raw_csv = find_mineduc_csv(tmp_dir)
+        if not raw_csv:
+            print(f"  [ERR] No CSV found inside {rar_path.name}")
+            return False
+
+        import pandas as pd
+
+        cols = ["RBD", "ANYO_DE_EGRESO", "CLEC_REG_ACTUAL", "MATE1_REG_ACTUAL"]
+        df = pd.read_csv(raw_csv, sep=";", encoding="utf-8-sig", usecols=cols, low_memory=False)
+        for c in cols:
+            df[c] = pd.to_numeric(df[c].astype(str).str.replace(",", ".", regex=False), errors="coerce")
+        df = df[df["RBD"].notna() & (df["CLEC_REG_ACTUAL"] > 0) & (df["MATE1_REG_ACTUAL"] > 0)].copy()
+        df["RBD"] = df["RBD"].astype(int)
+        df["PROM_CM"] = (df["CLEC_REG_ACTUAL"] + df["MATE1_REG_ACTUAL"]) / 2.0
+
+        agg_all = (
+            df.groupby("RBD")
+            .agg(
+                paes_n_all=("PROM_CM", "count"),
+                paes_prom_all=("PROM_CM", "mean"),
+                paes_lect_all=("CLEC_REG_ACTUAL", "mean"),
+                paes_mate_all=("MATE1_REG_ACTUAL", "mean"),
+            )
+            .reset_index()
+        )
+        df_2025 = df[df["ANYO_DE_EGRESO"] == 2025]
+        agg_2025 = (
+            df_2025.groupby("RBD")
+            .agg(
+                paes_n_2025=("PROM_CM", "count"),
+                paes_prom_2025=("PROM_CM", "mean"),
+                paes_lect_2025=("CLEC_REG_ACTUAL", "mean"),
+                paes_mate_2025=("MATE1_REG_ACTUAL", "mean"),
+            )
+            .reset_index()
+        )
+        merged = agg_all.merge(agg_2025, on="RBD", how="outer")
+        for n_col in ("paes_n_all", "paes_n_2025"):
+            merged[n_col] = merged[n_col].fillna(0).astype(int)
+        for f_col in (
+            "paes_prom_all",
+            "paes_lect_all",
+            "paes_mate_all",
+            "paes_prom_2025",
+            "paes_lect_2025",
+            "paes_mate_2025",
+        ):
+            merged[f_col] = merged[f_col].round(1)
+        merged.sort_values("RBD").to_csv(dest_csv, index=False, encoding="utf-8")
+        print(f"  [OK] Pre-agregado {dest_csv.name}: {len(merged):,} RBDs ({dest_csv.stat().st_size:,} bytes)")
+        return True
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def fetch_sned_2026(force: bool) -> bool:
+    print("\n3d) Calidad Escolar — SNED 2026-2027 (MINEDUC Datos Abiertos, base SIMCE)")
+    dest_csv = RAW_DIR / "mineduc_sned_2026_2027.csv"
+    if is_cached(dest_csv, force):
+        print(f"  [CACHE] {dest_csv.name} ({dest_csv.stat().st_size:,} bytes)")
+        return True
+
+    url = "https://datosabiertos.mineduc.cl/wp-content/uploads/2026/12/SNED-2026-2027.rar"
+    rar_path = RAW_DIR / "SNED-2026-2027.rar"
+    if not download_file(url, rar_path, force=force, timeout=90):
+        return False
+
+    extract_dir = RAW_DIR / "sned_2026_extracted"
+    extract_dir.mkdir(parents=True, exist_ok=True)
+    print(f"  [EXTRACT] tar -xf {rar_path.name} -> {extract_dir.name}/")
+    res = subprocess.run(
+        ["tar", "-xf", str(rar_path), "-C", str(extract_dir)],
+        capture_output=True,
+        text=True,
+    )
+    if res.returncode != 0:
+        print(f"  [ERR] tar SNED failed ({res.returncode}): {res.stderr.strip()[:250]}")
+        return False
+    found = find_mineduc_csv(extract_dir)
+    if not found or found.stat().st_size < 1000:
+        print(f"  [ERR] No CSV found inside {extract_dir}")
+        return False
+    dest_csv.write_bytes(found.read_bytes())
+    print(f"  [OK] Extracted {found.name} -> {dest_csv.name} ({dest_csv.stat().st_size:,} bytes)")
+    return True
+
+
 def fetch_cead(force: bool) -> bool:
     print("\n4) Seguridad CEAD (bastianolea/delincuencia_chile)")
     branch = "main"
@@ -337,6 +450,8 @@ def main() -> int:
     edu_status = fetch_mineduc(args.force)
     status["mineduc"] = edu_status == "mineduc_csv"
     status["parvularia"] = fetch_parvularia(args.force)
+    status["paes"] = fetch_paes_2026(args.force)
+    status["sned"] = fetch_sned_2026(args.force)
     status["cead"] = fetch_cead(args.force)
     status["enusc"] = fetch_enusc_sae(args.force)
 
@@ -357,6 +472,8 @@ def main() -> int:
         and status["cead"]
         and status["enusc"]
         and status["parvularia"]
+        and status["paes"]
+        and status["sned"]
         and (status["mineduc"] or overpass_res.get("osm_schools.json", False))
         and all(overpass_res.get(k, False) for k in OVERPASS_QUERIES)
     )

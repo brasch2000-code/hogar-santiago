@@ -185,12 +185,15 @@ export function RankingList({
                     </span>
                   </div>
                   <div className="mt-2 flex items-center justify-between gap-2 border-t border-slate-100 pt-1.5 text-[10px] text-slate-500">
-                    <div className="flex items-center gap-2.5">
+                    <div className="flex items-center gap-2">
                       <span>
                         Seg <strong className="text-slate-800">{Math.round(item.props.score_seguridad)}</strong>
                       </span>
                       <span>
                         Trans <strong className="text-slate-800">{Math.round(item.props.score_transporte)}</strong>
+                      </span>
+                      <span>
+                        Edu <strong className="text-slate-800">{Math.round(item.props.score_educacion)}</strong>
                       </span>
                       <span>
                         Serv <strong className="text-slate-800">{Math.round(item.props.score_servicios)}</strong>
@@ -276,12 +279,15 @@ export function RankingList({
                   </span>
                 </div>
                 <div className="mt-2 flex items-center justify-between gap-2 border-t border-slate-100 pt-1.5 text-[10px] text-slate-500">
-                  <div className="flex items-center gap-2.5">
+                  <div className="flex items-center gap-2">
                     <span>
                       Seg <strong className="text-slate-800">{Math.round(item.props.score_seguridad)}</strong>
                     </span>
                     <span>
                       Trans <strong className="text-slate-800">{Math.round(item.props.score_transporte)}</strong>
+                    </span>
+                    <span>
+                      Edu <strong className="text-slate-800">{Math.round(item.props.score_educacion)}</strong>
                     </span>
                     <span>
                       Serv <strong className="text-slate-800">{Math.round(item.props.score_servicios)}</strong>

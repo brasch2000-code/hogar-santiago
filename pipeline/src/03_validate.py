@@ -66,10 +66,14 @@ def main() -> int:
         "score_enusc",
         "score_gravedad_cead",
         "score_seguridad",
+        "score_calidad_colegios",
+        "score_acceso_colegios",
+        "score_colegios",
+        "score_educacion",
         "venta_uf_m2_depto",
         "arriendo_clp_m2_depto",
     ]
-    check(not df_c[req_c].isna().any().any(), "Comunas: sin nulos en seguridad (ENUSC/CEAD) ni precios", errors)
+    check(not df_c[req_c].isna().any().any(), "Comunas: sin nulos en seguridad (ENUSC/CEAD), calidad escolar ni precios", errors)
 
     # Sanity checks de seguridad compuestos
     sec_by_name = dict(zip(df_c["comuna"], df_c["score_seguridad"]))
@@ -78,12 +82,30 @@ def main() -> int:
     check(sec_by_name["Providencia"] > sec_by_name["Santiago"], f"Seguridad: Providencia ({sec_by_name['Providencia']}) > Santiago ({sec_by_name['Santiago']})", errors)
     check(sec_by_name["Lo Barnechea"] > sec_by_name["La Pintana"], f"Seguridad: Lo Barnechea ({sec_by_name['Lo Barnechea']}) > La Pintana ({sec_by_name['La Pintana']})", errors)
 
+    # Sanity checks de calidad académica escolar
+    cal_by_name = dict(zip(df_c["comuna"], df_c["score_calidad_colegios"]))
+    col_by_name = dict(zip(df_c["comuna"], df_c["score_colegios"]))
+    edu_by_name = dict(zip(df_c["comuna"], df_c["score_educacion"]))
+    check(cal_by_name["Vitacura"] > cal_by_name["La Pintana"], f"Calidad escolar: Vitacura ({cal_by_name['Vitacura']}) > La Pintana ({cal_by_name['La Pintana']})", errors)
+    check(cal_by_name["Las Condes"] > cal_by_name["La Pintana"], f"Calidad escolar: Las Condes ({cal_by_name['Las Condes']}) > La Pintana ({cal_by_name['La Pintana']})", errors)
+    check(cal_by_name["Providencia"] > cal_by_name["Lo Espejo"], f"Calidad escolar: Providencia ({cal_by_name['Providencia']}) > Lo Espejo ({cal_by_name['Lo Espejo']})", errors)
+    check(cal_by_name["Ñuñoa"] > cal_by_name["Cerro Navia"], f"Calidad escolar: Ñuñoa ({cal_by_name['Ñuñoa']}) > Cerro Navia ({cal_by_name['Cerro Navia']})", errors)
+    check(col_by_name["Vitacura"] > col_by_name["La Pintana"], f"Score colegios: Vitacura ({col_by_name['Vitacura']}) > La Pintana ({col_by_name['La Pintana']})", errors)
+    check(col_by_name["Las Condes"] > col_by_name["La Pintana"], f"Score colegios: Las Condes ({col_by_name['Las Condes']}) > La Pintana ({col_by_name['La Pintana']})", errors)
+    check(col_by_name["Providencia"] > col_by_name["Lo Espejo"], f"Score colegios: Providencia ({col_by_name['Providencia']}) > Lo Espejo ({col_by_name['Lo Espejo']})", errors)
+    check(edu_by_name["Vitacura"] > edu_by_name["La Pintana"], f"Educación: Vitacura ({edu_by_name['Vitacura']}) > La Pintana ({edu_by_name['La Pintana']})", errors)
+    check(edu_by_name["Las Condes"] > edu_by_name["La Pintana"], f"Educación: Las Condes ({edu_by_name['Las Condes']}) > La Pintana ({edu_by_name['La Pintana']})", errors)
+    check(edu_by_name["Providencia"] > edu_by_name["La Pintana"], f"Educación: Providencia ({edu_by_name['Providencia']}) > La Pintana ({edu_by_name['La Pintana']})", errors)
+    check(edu_by_name["Ñuñoa"] > edu_by_name["La Pintana"], f"Educación: Ñuñoa ({edu_by_name['Ñuñoa']}) > La Pintana ({edu_by_name['La Pintana']})", errors)
+
     # 2. Hexagons checks
     n_hex = len(hex_fc["features"])
     check(1200 <= n_hex <= 4500, f"Hexágonos en rango [1200, 4500] (got {n_hex})", errors)
     df_h = pd.DataFrame([f["properties"] for f in hex_fc["features"]])
     score_cols = [
         "score_transporte",
+        "score_calidad_colegios",
+        "score_acceso_colegios",
         "score_colegios",
         "score_parvularia",
         "score_educacion",
@@ -119,6 +141,10 @@ def main() -> int:
     n_comb = sum(1 for f in metro_fc["features"] if f["properties"].get("es_combinacion"))
     n_salud = len(salud_fc["features"])
     n_edu = len(edu_fc["features"])
+    n_reg = sum(1 for f in edu_fc["features"] if f["properties"].get("es_escolar_regular"))
+    n_eval = sum(1 for f in edu_fc["features"] if f["properties"].get("calidad_score") is not None)
+    n_alto = sum(1 for f in edu_fc["features"] if f["properties"].get("nivel_calidad") == "Alto")
+    n_exc = sum(1 for f in edu_fc["features"] if f["properties"].get("sned_excelencia"))
     n_prv = len(prv_fc["features"])
     n_sc = sum(1 for f in prv_fc["features"] if f["properties"].get("tiene_sala_cuna"))
     serv_cats = pd.Series([f["properties"]["categoria"] for f in serv_fc["features"]]).value_counts().to_dict()
@@ -130,6 +156,10 @@ def main() -> int:
     check(n_comb == 17, f"Estaciones Metro combinación == 17 (got {n_comb})", errors)
     check(n_salud >= 200, f"Centros de salud DEIS >= 200 (got {n_salud})", errors)
     check(n_edu >= 500, f"Colegios MINEDUC >= 500 (got {n_edu})", errors)
+    check(n_reg >= 1400, f"Colegios regulares K-12 >= 1400 (got {n_reg})", errors)
+    check(n_eval >= 1400, f"Colegios evaluados PAES/SNED >= 1400 (got {n_eval})", errors)
+    check(n_alto >= 80, f"Colegios rendimiento Alto (>=68) >= 80 (got {n_alto})", errors)
+    check(n_exc >= 250, f"Colegios Excelencia SNED >= 250 (got {n_exc})", errors)
     check(n_prv >= 800, f"Jardines y Salas Cuna >= 800 (got {n_prv})", errors)
     check(n_sc >= 300, f"Establecimientos con Sala Cuna >= 300 (got {n_sc})", errors)
     check(n_sup >= 150, f"Supermercados OSM >= 150 (got {n_sup})", errors)
@@ -193,17 +223,18 @@ def main() -> int:
     print("-- Cerca de estación simple (<= 500 m, comb >= 1800 m):")
     print(near_single[cols_m].to_string(index=False))
 
-    print("\n=== TABLA EDUCACIÓN (COLEGIOS + JARDINES + SALAS CUNA) ===")
+    print(f"\n=== TABLA CALIDAD ESCOLAR (PAES {meta.get('paes_periodo')} + SNED {meta.get('sned_periodo')}) ===")
     edu_sub = df_c[df_c["comuna"].isin(SAMPLE_COMUNAS)].copy()
     edu_sub["orden"] = edu_sub["comuna"].apply(lambda x: SAMPLE_COMUNAS.index(x))
     edu_sub = edu_sub.sort_values("orden")[
         [
             "comuna",
-            "colegios_total",
-            "jardines_total",
-            "salas_cuna_total",
+            "colegios_regulares_total",
+            "colegios_paes_prom",
+            "colegios_alto_total",
+            "colegios_excelencia_total",
+            "score_calidad_colegios",
             "score_colegios",
-            "score_parvularia",
             "score_educacion",
         ]
     ]

@@ -1,5 +1,5 @@
 {
-  "generated_at_utc": "2026-12-21T16:11:18.287760+00:00",
+  "generated_at_utc": "2026-12-21T16:36:18.820454+00:00",
   "region": "Gran Santiago (37 comunas)",
   "hex_radius_m": 450.0,
   "counts": {
@@ -9,6 +9,10 @@
     "metro_combinaciones": 17,
     "salud": 839,
     "educacion": 2705,
+    "colegios_regulares": 1610,
+    "colegios_evaluados": 1561,
+    "colegios_alto_rendimiento": 130,
+    "colegios_excelencia_sned": 443,
     "jardines_infantiles": 1340,
     "salas_cuna": 639,
     "supermercados": 508,
@@ -17,16 +21,25 @@
     "paraderos_bus_indexados": 12147
   },
   "file_sizes_bytes": {
-    "comunas_gran_santiago.geojson": 108633,
-    "hexagons_gran_santiago.geojson": 3341706,
+    "comunas_gran_santiago.geojson": 117033,
+    "hexagons_gran_santiago.geojson": 4178644,
     "pois_metro.geojson": 29589,
     "pois_salud.geojson": 246139,
-    "pois_educacion.geojson": 786936,
+    "pois_educacion.geojson": 1570900,
     "pois_parvularia.geojson": 383984,
     "pois_servicios.geojson": 746499
   },
   "cead_periodo": "2025",
   "enusc_periodo": "2024",
+  "paes_periodo": "2026",
+  "sned_periodo": "2026-2027",
+  "calidad_escolar_calibracion": {
+    "n_calibracion": 702,
+    "r": 0.815,
+    "rmse_paes": 34.1,
+    "slope": 5.295,
+    "intercept": 308.1
+  },
   "precios_referencia": {
     "uf_clp_referencia": 39500,
     "fecha_actualizacion": "2026-12",
@@ -45,13 +58,15 @@
     "seguridad_cead": "CEAD Subsecretaría de Prevención del Delito (2025) vía bastianolea/delincuencia_chile + proyecciones población INE",
     "salud": "DEIS / MINSAL — Establecimientos de Salud Vigentes (datos.gob.cl)",
     "educacion": "MINEDUC — Directorio Oficial de Establecimientos Educacionales 2026",
+    "calidad_escolar": "MINEDUC Datos Abiertos — PAES 2026 (Inscritos y Puntajes) + SNED 2026-2027 (EFECTIVR basado en SIMCE y Excelencia Académica)",
     "parvularia": "Geoportal IDE Chile (MINEDUC / JUNJI / Fundación Integra) + Resumen Educación Parvularia 2025",
     "transporte_y_servicios": "OpenStreetMap (Overpass API) — Metro (con 17 combinaciones), paraderos bus, supermercados, farmacias y parques"
   },
   "formulas_scores": {
     "score_seguridad": "65% score_enusc (inverso lineal P5-P95 de enusc_vhdv_pct) + 35% score_gravedad_cead (inverso log1p P5-P95 de 10*homicidios_100k + lesiones_graves_100k), rango [12, 96]",
     "score_transporte": "45% exp(-metro_dist_m/1800) + 25% exp(-metro_comb_dist_m/2400) + 10% (metro_1km + metro_comb_1km)/3 + 20% paraderos_500m/12",
-    "score_educacion": "65% score_colegios (88% densidad 1km + 12% diversidad) + 35% score_parvularia (40% dist jardín + 35% jardines 1km + 25% salas cuna 1km)",
+    "score_calidad_colegios": "PAES 2026 + SNED 2026-2027 (EFECTIVR calibrado linealmente a escala PAES, [440, 860] -> [5, 100]); por hexágono en 2 km (o 3 más cercanos): 55% top-3 calidad + 45% promedio ponderado por distancia, con factor decaimiento si dist mín > 1,5 km",
+    "score_educacion": "80% score_colegios (80% score_calidad_colegios + 20% score_acceso_colegios en 2 km) + 20% score_parvularia (40% dist jardín + 35% jardines 1 km + 25% salas cuna 1 km)",
     "score_salud": "45% exp(-salud_dist_m/1400) + 25% (1-exp(-salud_1500m/4.5)) + 30% (1-exp(-urgencia_2km/2))",
     "score_servicios": "40% (1-exp(-super_1km/2)) + 25% (1-exp(-farma_1km/4)) + 35% (1-exp(-parques_1km/3.5))",
     "factor_micro_precio": "Proxy de accesibilidad local normalizado a media 1.00 por comuna, acotado [0.85, 1.20]"

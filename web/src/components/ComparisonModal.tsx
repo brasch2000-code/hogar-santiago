@@ -51,6 +51,9 @@ export function ComparisonModal({
   const bestTrans = Math.max(
     ...items.map((x) => (x.item.kind === "property" ? x.item.hex.score_transporte : x.item.props.score_transporte))
   );
+  const bestEdu = Math.max(
+    ...items.map((x) => (x.item.kind === "property" ? x.item.hex.score_educacion : x.item.props.score_educacion))
+  );
   const bestServ = Math.max(
     ...items.map((x) => (x.item.kind === "property" ? x.item.hex.score_servicios : x.item.props.score_servicios))
   );
@@ -373,21 +376,33 @@ export function ComparisonModal({
                 </tr>
                 <tr>
                   <td className="bg-slate-50 px-3 py-2 font-semibold text-slate-700">
-                    Educación (Colegios + Jardines)
+                    Educación (Calidad + Jardines)
                   </td>
                   {items.map(({ item }) => {
                     if (item.kind === "comuna") {
                       return (
-                        <td key={item.key} className="px-3 py-2">
+                        <td
+                          key={item.key}
+                          className={`px-3 py-2 ${
+                            item.props.score_educacion === bestEdu ? "bg-emerald-50/70" : ""
+                          }`}
+                        >
                           <div className="font-mono font-bold text-slate-900">
                             {item.props.score_educacion.toFixed(1)} / 100
                           </div>
                           <div className="text-[10px] text-slate-500">
-                            Col: {item.props.score_colegios.toFixed(0)} · Jard/SC:{" "}
+                            Cal: <strong>{item.props.score_calidad_colegios.toFixed(0)}</strong> · Col:{" "}
+                            {item.props.score_colegios.toFixed(0)} · Jard/SC:{" "}
                             {item.props.score_parvularia.toFixed(0)}
                           </div>
                           <div className="text-[10.5px] text-slate-600">
-                            {item.props.colegios_total} colegios · {item.props.jardines_total} jardines (
+                            {item.props.colegios_paes_prom !== null
+                              ? `PAES prom. ${Math.round(item.props.colegios_paes_prom)} · `
+                              : ""}
+                            {item.props.colegios_alto_total} altos · {item.props.colegios_excelencia_total} exc.
+                          </div>
+                          <div className="text-[10px] text-pink-800">
+                            {item.props.colegios_regulares_total} K-12 · {item.props.jardines_total} jardines (
                             {item.props.salas_cuna_total} SC)
                           </div>
                         </td>
@@ -395,20 +410,31 @@ export function ComparisonModal({
                     }
                     const h = item.kind === "property" ? item.hex : item.props;
                     return (
-                      <td key={item.key} className="px-3 py-2">
+                      <td
+                        key={item.key}
+                        className={`px-3 py-2 ${
+                          h.score_educacion === bestEdu ? "bg-emerald-50/70" : ""
+                        }`}
+                      >
                         <div className="font-mono font-bold text-slate-900">
                           {h.score_educacion.toFixed(1)} / 100
                         </div>
                         <div className="text-[10px] text-slate-500">
-                          Col: {h.score_colegios.toFixed(0)} · Jard/SC: {h.score_parvularia.toFixed(0)}
+                          Cal: <strong>{h.score_calidad_colegios.toFixed(0)}</strong> · Col:{" "}
+                          {h.score_colegios.toFixed(0)} · Jard/SC: {h.score_parvularia.toFixed(0)}
                         </div>
-                        <div className="text-[10.5px] text-slate-600">
-                          {h.colegios_1km} col. en 1 km ({h.colegios_pagados_1km} pag /{" "}
-                          {h.colegios_subv_1km} subv / {h.colegios_mun_1km} mun)
+                        <div className="text-[10.5px] text-emerald-800">
+                          {h.colegios_paes_prom !== null
+                            ? `PAES prom. ${Math.round(h.colegios_paes_prom)} · `
+                            : ""}
+                          {h.colegios_alto_2km} altos · {h.colegios_excelencia_2km} exc. (2 km)
                         </div>
-                        <div className="text-[10.5px] text-pink-800">
-                          {h.jardines_1km} jardines ({h.salas_cuna_1km} SC) · {h.jardin_cercano} (
-                          {formatMeters(h.jardin_dist_m)})
+                        <div className="text-[10px] text-slate-600">
+                          Mejor: <strong>{h.mejor_colegio_cercano}</strong> (
+                          {formatMeters(h.mejor_colegio_dist_m)})
+                        </div>
+                        <div className="text-[10px] text-pink-800">
+                          {h.jardines_1km} jardines ({h.salas_cuna_1km} SC) · {formatMeters(h.jardin_dist_m)}
                         </div>
                       </td>
                     );

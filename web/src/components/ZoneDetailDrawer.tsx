@@ -39,6 +39,8 @@ interface ZoneDetailDrawerProps {
   ufClpRef: number;
   enuscPeriodo: string;
   ceadPeriodo: string;
+  paesPeriodo: string;
+  snedPeriodo: string;
   inCompare: boolean;
   compareFull: boolean;
   onToggleCompare: () => void;
@@ -53,6 +55,8 @@ export function ZoneDetailDrawer({
   ufClpRef,
   enuscPeriodo,
   ceadPeriodo,
+  paesPeriodo,
+  snedPeriodo,
   inCompare,
   compareFull,
   onToggleCompare,
@@ -420,40 +424,106 @@ export function ZoneDetailDrawer({
               <div className="mb-1.5 flex items-center justify-between">
                 <h3 className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
                   <GraduationCap className="h-4 w-4 text-indigo-600" />
-                  Educación (Colegios + Jardines)
+                  Educación (Calidad + Jardines)
                 </h3>
                 <span className="font-mono text-xs font-bold text-slate-800">
                   {p.score_educacion.toFixed(1)}/100
                 </span>
               </div>
-              <div className="mb-1.5 flex flex-wrap gap-1.5 text-[10px] font-medium text-slate-600">
+              <div className="mb-2 flex flex-wrap gap-1.5 text-[10px] font-medium text-slate-600">
                 <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-indigo-800">
-                  Colegios (65%): <strong>{p.score_colegios.toFixed(0)}</strong>
+                  Colegios (80%): <strong>{p.score_colegios.toFixed(0)}</strong>
+                </span>
+                <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-emerald-800">
+                  Calidad: <strong>{p.score_calidad_colegios.toFixed(0)}</strong>
                 </span>
                 <span className="rounded bg-pink-50 px-1.5 py-0.5 text-pink-800">
-                  Jardines/SC (35%): <strong>{p.score_parvularia.toFixed(0)}</strong>
+                  Jardines/SC (20%): <strong>{p.score_parvularia.toFixed(0)}</strong>
                 </span>
+              </div>
+              <div className="mb-2 grid grid-cols-2 gap-1.5 text-xs">
+                <div className="rounded-lg bg-slate-50 p-2">
+                  <div className="text-[10px] text-slate-500">Calidad escolar</div>
+                  <div className="font-mono text-sm font-bold text-slate-900">
+                    {p.score_calidad_colegios.toFixed(1)}
+                    <span className="text-[10px] font-normal text-slate-400">/100</span>
+                  </div>
+                  <div className="text-[10px] text-slate-400">
+                    Acceso: {p.score_acceso_colegios.toFixed(0)} pts (20%)
+                  </div>
+                </div>
+                <div className="rounded-lg bg-slate-50 p-2">
+                  <div className="text-[10px] text-slate-500">PAES {paesPeriodo} prom.</div>
+                  <div className="font-mono text-sm font-bold text-slate-900">
+                    {p.colegios_paes_prom !== null ? Math.round(p.colegios_paes_prom) : "—"}
+                    {p.colegios_paes_prom !== null && (
+                      <span className="text-[10px] font-normal text-slate-400"> pts</span>
+                    )}
+                  </div>
+                  <div className="text-[10px] text-slate-400">
+                    {p.colegios_sned_prom !== null
+                      ? `SNED ${p.colegios_sned_prom.toFixed(1).replace(".", ",")}`
+                      : `SNED ${snedPeriodo}`}
+                  </div>
+                </div>
+                <div className="rounded-lg bg-slate-50 p-2">
+                  <div className="text-[10px] text-slate-500">
+                    Alto rend. {isMicro ? "(2 km)" : "(comuna)"}
+                  </div>
+                  <div className="font-mono text-sm font-bold text-emerald-700">
+                    {isMicro && hexProps
+                      ? hexProps.colegios_alto_2km
+                      : selected.kind === "comuna"
+                      ? selected.props.colegios_alto_total
+                      : 0}
+                  </div>
+                  <div className="text-[10px] text-slate-400">Calidad ≥ 68/100</div>
+                </div>
+                <div className="rounded-lg bg-slate-50 p-2">
+                  <div className="text-[10px] text-slate-500">
+                    Excelencia SNED {isMicro ? "(2 km)" : ""}
+                  </div>
+                  <div className="font-mono text-sm font-bold text-indigo-700">
+                    {isMicro && hexProps
+                      ? hexProps.colegios_excelencia_2km
+                      : selected.kind === "comuna"
+                      ? selected.props.colegios_excelencia_total
+                      : 0}
+                  </div>
+                  <div className="text-[10px] text-slate-400">SNED {snedPeriodo}</div>
+                </div>
               </div>
               {isMicro && hexProps ? (
                 <div className="space-y-1 text-xs text-slate-600">
+                  <div className="rounded-lg bg-emerald-50/70 px-2 py-1.5 text-[11px] text-emerald-950 ring-1 ring-emerald-100">
+                    Mejor colegio cercano:{" "}
+                    <strong>{hexProps.mejor_colegio_cercano}</strong> (
+                    {formatMeters(hexProps.mejor_colegio_dist_m)} ·{" "}
+                    {hexProps.mejor_colegio_paes !== null
+                      ? `PAES ${Math.round(hexProps.mejor_colegio_paes)}`
+                      : `Cal. ${Math.round(hexProps.mejor_colegio_calidad)}/100`}
+                    )
+                  </div>
                   <div>
-                    <strong>{hexProps.colegios_1km}</strong> colegios en 1 km ·{" "}
+                    <strong>{hexProps.colegios_regulares_2km}</strong> colegios K-12 en 2 km ·{" "}
+                    <strong>{hexProps.colegios_1km}</strong> estab. en 1 km (
                     {hexProps.colegios_pagados_1km} pag. / {hexProps.colegios_subv_1km} subv. /{" "}
-                    {hexProps.colegios_mun_1km} mun.-SLEP
+                    {hexProps.colegios_mun_1km} mun.-SLEP)
                   </div>
                   <div>
                     <strong>{hexProps.jardines_1km}</strong> jardines en 1 km (
                     <strong>{hexProps.salas_cuna_1km}</strong> con sala cuna)
                   </div>
                   <div className="text-[11px] text-slate-500">
-                    Más cercano: <strong className="text-slate-700">{hexProps.jardin_cercano}</strong> (
+                    Jardín más cercano: <strong className="text-slate-700">{hexProps.jardin_cercano}</strong> (
                     {formatMeters(hexProps.jardin_dist_m)})
                   </div>
                 </div>
               ) : selected.kind === "comuna" ? (
                 <div className="space-y-0.5 text-xs text-slate-600">
                   <div>
-                    <strong>{selected.props.colegios_total}</strong> colegios activos en la comuna
+                    <strong>{selected.props.colegios_regulares_total}</strong> colegios regulares K-12 (
+                    {selected.props.colegios_evaluados_total} eval. de {selected.props.colegios_total} estab.)
                   </div>
                   <div>
                     <strong>{selected.props.jardines_total}</strong> jardines infantiles (
@@ -461,6 +531,9 @@ export function ZoneDetailDrawer({
                   </div>
                 </div>
               ) : null}
+              <p className="mt-2 text-[10px] leading-tight text-slate-500">
+                Calidad escolar basada en PAES {paesPeriodo} + índice de efectividad SNED {snedPeriodo} (base SIMCE).
+              </p>
             </div>
 
             <div className="rounded-xl border border-slate-200 p-3">

@@ -15,6 +15,7 @@ export type HeatmapMetric =
   | "score_seguridad"
   | "score_transporte"
   | "score_educacion"
+  | "score_calidad_colegios"
   | "score_salud"
   | "score_servicios";
 
@@ -43,6 +44,8 @@ export interface ComunaProps {
   score_gravedad_cead: number;
   score_seguridad: number;
   score_transporte: number;
+  score_calidad_colegios: number;
+  score_acceso_colegios: number;
   score_colegios: number;
   score_parvularia: number;
   score_educacion: number;
@@ -51,6 +54,12 @@ export interface ComunaProps {
   metro_dist_mediana_m: number;
   estaciones_metro_total: number;
   colegios_total: number;
+  colegios_regulares_total: number;
+  colegios_evaluados_total: number;
+  colegios_alto_total: number;
+  colegios_excelencia_total: number;
+  colegios_paes_prom: number | null;
+  colegios_sned_prom: number | null;
   jardines_total: number;
   salas_cuna_total: number;
   salud_total: number;
@@ -83,6 +92,15 @@ export interface HexagonProps {
   colegios_pagados_1km: number;
   colegios_subv_1km: number;
   colegios_mun_1km: number;
+  colegios_regulares_2km: number;
+  colegios_alto_2km: number;
+  colegios_excelencia_2km: number;
+  colegios_paes_prom: number | null;
+  colegios_sned_prom: number | null;
+  mejor_colegio_cercano: string;
+  mejor_colegio_dist_m: number;
+  mejor_colegio_calidad: number;
+  mejor_colegio_paes: number | null;
   jardin_dist_m: number;
   jardin_cercano: string;
   jardines_1km: number;
@@ -95,6 +113,8 @@ export interface HexagonProps {
   farmacias_1km: number;
   parques_1km: number;
   score_transporte: number;
+  score_calidad_colegios: number;
+  score_acceso_colegios: number;
   score_colegios: number;
   score_parvularia: number;
   score_educacion: number;
@@ -156,6 +176,20 @@ export interface EducacionPoiProps {
   depe_code: number;
   matricula: number;
   pago_mensual: string;
+  es_escolar_regular: boolean;
+  has_basica: boolean;
+  has_media: boolean;
+  nivel_escolar: string;
+  paes_prom: number | null;
+  paes_lect: number | null;
+  paes_mate: number | null;
+  paes_n: number;
+  sned_efectiv: number | null;
+  sned_indice: number | null;
+  sned_excelencia: string;
+  calidad_score: number | null;
+  nivel_calidad: "Alto" | "Medio-Alto" | "Medio" | "Bajo" | "Sin evaluación";
+  fuente_calidad: string;
   cod_comuna: number;
 }
 
@@ -189,6 +223,10 @@ export interface DatasetMetadata {
     metro_combinaciones: number;
     salud: number;
     educacion: number;
+    colegios_regulares: number;
+    colegios_evaluados: number;
+    colegios_alto_rendimiento: number;
+    colegios_excelencia_sned: number;
     jardines_infantiles: number;
     salas_cuna: number;
     supermercados: number;
@@ -198,6 +236,15 @@ export interface DatasetMetadata {
   };
   cead_periodo: string;
   enusc_periodo: string;
+  paes_periodo: string;
+  sned_periodo: string;
+  calidad_escolar_calibracion?: {
+    n_calibracion: number;
+    r: number;
+    rmse_paes: number;
+    slope: number;
+    intercept: number;
+  };
   precios_referencia: {
     uf_clp_referencia: number;
     fecha_actualizacion: string;

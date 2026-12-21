@@ -468,11 +468,103 @@ def load_deis_salud(match_comuna) -> list[dict]:
     return out
 
 
-def load_mineduc(match_comuna) -> list[dict]:
+def load_paes_2026() -> dict[int, dict]:
+    df = pd.read_csv(RAW_DIR / "mineduc_paes_2026_rbd.csv", encoding="utf-8")
+    out: dict[int, dict] = {}
+    for _, row in df.iterrows():
+        if pd.isna(row.get("RBD")):
+            continue
+        rbd = int(row["RBD"])
+        n25 = int(row.get("paes_n_2025") or 0)
+        nall = int(row.get("paes_n_all") or 0)
+        if n25 >= 5 and pd.notna(row.get("paes_prom_2025")):
+            out[rbd] = {
+                "paes_prom": round(float(row["paes_prom_2025"]), 1),
+                "paes_lect": round(float(row["paes_lect_2025"]), 1),
+                "paes_mate": round(float(row["paes_mate_2025"]), 1),
+                "paes_n": n25,
+                "paes_cohorte": "egreso 2025",
+            }
+        elif nall >= 5 and pd.notna(row.get("paes_prom_all")):
+            out[rbd] = {
+                "paes_prom": round(float(row["paes_prom_all"]), 1),
+                "paes_lect": round(float(row["paes_lect_all"]), 1),
+                "paes_mate": round(float(row["paes_mate_all"]), 1),
+                "paes_n": nall,
+                "paes_cohorte": "proceso 2026",
+            }
+    print(f"PAES 2026 indexado (n >= 5): {len(out)} RBDs nacionales")
+    return out
+
+
+def load_sned_2026() -> dict[int, dict]:
+    # SNED 2026-2027 CSV viene codificado en latin1, separador ';' y coma decimal
+    df = pd.read_csv(RAW_DIR / "mineduc_sned_2026_2027.csv", sep=";", encoding="latin1", low_memory=False)
+    out: dict[int, dict] = {}
+    for _, row in df.iterrows():
+        if pd.isna(row.get("RBD")):
+            continue
+        rbd = int(row["RBD"])
+        efec = parse_cl_float(row.get("EFECTIVR"))
+        ind = parse_cl_float(row.get("INDICER"))
+        sel_raw = int(row["SEL"]) if pd.notna(row.get("SEL")) else 0
+        exc = "100%" if sel_raw == 1 else ("60%" if sel_raw == 2 else "")
+        out[rbd] = {
+            "sned_efectiv": round(efec, 1) if efec is not None else None,
+            "sned_indice": round(ind, 1) if ind is not None else None,
+            "sned_sel": sel_raw,
+            "sned_excelencia": exc,
+        }
+    print(f"SNED 2026-2027 indexado: {len(out)} RBDs nacionales")
+    return out
+
+
+def classify_nivel_escolar(codes: set[int]) -> tuple[bool, bool, bool, str]:
+    has_basica = 110 in codes
+    has_media = any(c in (310, 410, 510, 610, 710, 810, 910) for c in codes)
+    has_adultos = any(
+        c in (165, 167, 360, 361, 363, 460, 461, 463, 560, 561, 563, 660, 661, 663, 760, 761, 763)
+        for c in codes
+    )
+    has_esp = any(200 <= c < 300 for c in codes)
+    has_parv = 10 in codes
+    if has_basica and has_media:
+        nivel = "Básica y Media"
+    elif has_basica:
+        nivel = "Básica"
+    elif has_media:
+        nivel = "Media"
+    elif has_adultos:
+        nivel = "Adultos"
+    elif has_esp:
+        nivel = "Especial / Lenguaje"
+    elif has_parv:
+        nivel = "Parvularia"
+    else:
+        nivel = "Otro"
+    return (has_basica or has_media), has_basica, has_media, nivel
+
+
+def calidad_tier(score: float | None) -> str:
+    if score is None:
+        return "Sin evaluación"
+    if score >= 68.0:
+        return "Alto"
+    if score >= 50.0:
+        return "Medio-Alto"
+    if score >= 34.0:
+        return "Medio"
+    return "Bajo"
+
+
+def load_mineduc(match_comuna, paes_map: dict[int, dict], sned_map: dict[int, dict]) -> tuple[list[dict], dict]:
     df = pd.read_csv(RAW_DIR / "mineduc_ee.csv", sep=";", encoding="utf-8-sig", low_memory=False)
     df = df[(df["COD_REG_RBD"].astype(str) == "13") & (df["ESTADO_ESTAB"].astype(str) == "1")].copy()
+    ens_cols = [c for c in df.columns if c.startswith("ENS_")]
 
     out = []
+    cal_x: list[float] = []
+    cal_y: list[float] = []
     for _, row in df.iterrows():
         lat = parse_cl_float(row.get("LATITUD"))
         lon = parse_cl_float(row.get("LONGITUD"))
@@ -483,24 +575,115 @@ def load_mineduc(match_comuna) -> list[dict]:
         cod = match_comuna(lon, lat)
         if cod is None:
             continue
+        rbd = int(row["RBD"]) if pd.notna(row.get("RBD")) else -1
         depe_code = int(row["COD_DEPE2"]) if pd.notna(row.get("COD_DEPE2")) else 0
         depe = DEPE2_MAP.get(depe_code, "Otro")
         mat = int(row["MAT_TOTAL"]) if pd.notna(row.get("MAT_TOTAL")) else 0
+
+        codes = {int(row[c]) for c in ens_cols if pd.notna(row.get(c)) and int(row[c]) > 0}
+        es_reg, has_bas, has_med, nivel_esc = classify_nivel_escolar(codes)
+
+        p_info = paes_map.get(rbd) if es_reg else None
+        s_info = sned_map.get(rbd) if es_reg else None
+        if es_reg and p_info and s_info and s_info["sned_efectiv"] is not None:
+            cal_x.append(float(s_info["sned_efectiv"]))
+            cal_y.append(float(p_info["paes_prom"]))
+
         out.append({
-            "id": str(row.get("RBD", len(out))),
+            "id": str(rbd if rbd >= 0 else len(out)),
             "nombre": str(row.get("NOM_RBD", "")).strip().title(),
             "categoria": "colegio",
             "subcategoria": depe,
             "depe_code": depe_code,
             "matricula": mat,
             "pago_mensual": str(row.get("PAGO_MENSUAL", "")).strip(),
+            "es_escolar_regular": es_reg,
+            "has_basica": has_bas,
+            "has_media": has_med,
+            "nivel_escolar": nivel_esc,
+            "paes_prom": p_info["paes_prom"] if p_info else None,
+            "paes_lect": p_info["paes_lect"] if p_info else None,
+            "paes_mate": p_info["paes_mate"] if p_info else None,
+            "paes_n": p_info["paes_n"] if p_info else 0,
+            "sned_efectiv": s_info["sned_efectiv"] if s_info else None,
+            "sned_indice": s_info["sned_indice"] if s_info else None,
+            "sned_excelencia": s_info["sned_excelencia"] if s_info else "",
             "lat": round(lat, 5),
             "lon": round(lon, 5),
             "cod_comuna": cod,
         })
 
-    print(f"MINEDUC colegios vigentes Gran Santiago: {len(out)}")
-    return out
+    if len(cal_x) < 50:
+        raise RuntimeError(f"Muestra insuficiente para calibrar SNED -> PAES: {len(cal_x)} colegios")
+
+    x_arr = np.array(cal_x, dtype=float)
+    y_arr = np.array(cal_y, dtype=float)
+    slope, intercept = np.polyfit(x_arr, y_arr, 1)
+    r_val = float(np.corrcoef(x_arr, y_arr)[0, 1])
+    rmse = float(np.sqrt(np.mean((y_arr - (intercept + slope * x_arr)) ** 2)))
+
+    n_reg = 0
+    n_eval = 0
+    n_alto = 0
+    n_exc = 0
+    for c in out:
+        if not c["es_escolar_regular"]:
+            c["calidad_score"] = None
+            c["nivel_calidad"] = "Sin evaluación"
+            c["fuente_calidad"] = ""
+            continue
+        n_reg += 1
+        p_val = c["paes_prom"]
+        s_efec = c["sned_efectiv"]
+        sned_eq = (intercept + slope * s_efec) if s_efec is not None else None
+        if p_val is not None and sned_eq is not None:
+            paes_eq = 0.70 * p_val + 0.30 * sned_eq
+            fuente = "PAES+SNED"
+        elif p_val is not None:
+            paes_eq = p_val
+            fuente = "PAES"
+        elif sned_eq is not None:
+            paes_eq = sned_eq
+            fuente = "SNED"
+        else:
+            paes_eq = None
+            fuente = ""
+
+        if paes_eq is not None:
+            q_score = round(float(np.clip(5.0 + 95.0 * (paes_eq - 440.0) / (860.0 - 440.0), 0.0, 100.0)), 1)
+            n_eval += 1
+            if q_score >= 68.0:
+                n_alto += 1
+        else:
+            q_score = None
+        if c["sned_excelencia"]:
+            n_exc += 1
+
+        c["calidad_score"] = q_score
+        c["nivel_calidad"] = calidad_tier(q_score)
+        c["fuente_calidad"] = fuente
+
+    calib = {
+        "n_calibracion": len(cal_x),
+        "r": round(r_val, 3),
+        "rmse_paes": round(rmse, 1),
+        "slope": round(float(slope), 3),
+        "intercept": round(float(intercept), 1),
+        "colegios_regulares": n_reg,
+        "colegios_evaluados": n_eval,
+        "colegios_alto_rendimiento": n_alto,
+        "colegios_excelencia_sned": n_exc,
+    }
+    print(
+        f"MINEDUC colegios vigentes Gran Santiago: {len(out)} | "
+        f"regulares K-12: {n_reg} | evaluados: {n_eval} ({100.0 * n_eval / max(n_reg, 1):.1f}%) | "
+        f"alto (>=68): {n_alto} | excelencia SNED: {n_exc}"
+    )
+    print(
+        f"Calibración SNED EFECTIVR -> PAES 2026: "
+        f"PAES_eq = {intercept:.1f} + {slope:.2f} * EFECTIVR (r={r_val:.3f}, RMSE={rmse:.1f}, n={len(cal_x)})"
+    )
+    return out, calib
 
 
 PARV_ORIGEN_MAP = {
@@ -737,7 +920,11 @@ def main() -> None:
     metro = load_metro(match_comuna)
     metro_comb = [m for m in metro if m["es_combinacion"]]
     salud = load_deis_salud(match_comuna)
-    colegios = load_mineduc(match_comuna)
+    paes_map = load_paes_2026()
+    sned_map = load_sned_2026()
+    colegios, calidad_calib = load_mineduc(match_comuna, paes_map, sned_map)
+    reg_colegios = [c for c in colegios if c["es_escolar_regular"]]
+    eval_colegios = [c for c in reg_colegios if c["calidad_score"] is not None]
     parvularia = load_parvularia(match_comuna)
     salas_cuna = [p for p in parvularia if p["tiene_sala_cuna"]]
     supermercados = load_osm_servicios("osm_supermarkets.json", "supermercado", match_comuna)
@@ -752,6 +939,8 @@ def main() -> None:
     urg_items = [s for s in salud if s["categoria"] in ("hospital_clinica", "urgencia_sapu_sar") or s["urgencia"]]
     t_urg, _ = build_tree(urg_items)
     t_colegios, _ = build_tree(colegios)
+    t_col_reg, _ = build_tree(reg_colegios)
+    t_col_eval, eval_pts = build_tree(eval_colegios)
     t_col_pag, _ = build_tree([c for c in colegios if c["depe_code"] == 3])
     t_col_sub, _ = build_tree([c for c in colegios if c["depe_code"] == 2])
     t_col_mun, _ = build_tree([c for c in colegios if c["depe_code"] in (1, 5)])
@@ -833,9 +1022,57 @@ def main() -> None:
             1,
         )
 
-        depe_div = sum(1 for x in (cp_1k, cs_1k, cm_1k) if x > 0)
-        s_edu_base = 100.0 * (1.0 - math.exp(-c_1k / 5.5))
-        score_colegios = round(min(100.0, 0.88 * s_edu_base + 12.0 * (depe_div / 3.0)), 1)
+        # Quality-aware school score (PAES 2026 + SNED 2026-2027 EFECTIVR based on SIMCE)
+        eval_idxs_2k = t_col_eval.query_ball_point(hex_xy[i], r=2000.0)
+        if len(eval_idxs_2k) < 2:
+            e_dists_raw, e_idxs_raw = t_col_eval.query(hex_xy[i], k=3)
+            e_dists = np.atleast_1d(e_dists_raw).astype(float)
+            e_idxs = [int(idx) for idx in np.atleast_1d(e_idxs_raw)]
+        else:
+            e_idxs = [int(idx) for idx in eval_idxs_2k]
+            pts_sub = eval_pts[e_idxs]
+            e_dists = np.hypot(pts_sub[:, 0] - hex_xy[i, 0], pts_sub[:, 1] - hex_xy[i, 1])
+
+        q_vals = np.array([eval_colegios[j]["calidad_score"] for j in e_idxs], dtype=float)
+        w_dist = np.exp(-e_dists / 1400.0)
+        mean_w = float(np.sum(q_vals * w_dist) / np.sum(w_dist))
+        top3_order = np.argsort(-q_vals)[:3]
+        top3_q = float(np.mean(q_vals[top3_order]))
+        min_eval_dist = float(np.min(e_dists))
+        dist_factor = 1.0 if min_eval_dist <= 1500.0 else math.exp(-(min_eval_dist - 1500.0) / 2500.0)
+        score_calidad_colegios = round(
+            float(np.clip((0.55 * top3_q + 0.45 * mean_w) * dist_factor, 0.0, 100.0)),
+            1,
+        )
+
+        best_pos = int(np.argmax(q_vals))
+        best_col = eval_colegios[e_idxs[best_pos]]
+        best_col_dist_m = int(round(float(e_dists[best_pos])))
+
+        reg_idxs_2k = t_col_reg.query_ball_point(hex_xy[i], r=2000.0)
+        n_reg_2k = len(reg_idxs_2k)
+        depe_set_2k = {reg_colegios[j]["depe_code"] for j in reg_idxs_2k}
+        div_2k = (
+            (1 if 3 in depe_set_2k else 0)
+            + (1 if 2 in depe_set_2k else 0)
+            + (1 if (1 in depe_set_2k or 5 in depe_set_2k) else 0)
+        )
+        score_acceso_colegios = round(
+            min(100.0, 85.0 * (1.0 - math.exp(-n_reg_2k / 4.5)) + 15.0 * (div_2k / 3.0)),
+            1,
+        )
+        score_colegios = round(0.80 * score_calidad_colegios + 0.20 * score_acceso_colegios, 1)
+
+        c_alto_2k = sum(
+            1 for j in eval_idxs_2k if eval_colegios[j]["calidad_score"] >= 68.0
+        )
+        c_exc_2k = sum(
+            1 for j in reg_idxs_2k if reg_colegios[j]["sned_excelencia"]
+        )
+        paes_vals_loc = [eval_colegios[j]["paes_prom"] for j in e_idxs if eval_colegios[j]["paes_prom"] is not None]
+        sned_vals_loc = [eval_colegios[j]["sned_efectiv"] for j in e_idxs if eval_colegios[j]["sned_efectiv"] is not None]
+        col_paes_prom = round(float(np.mean(paes_vals_loc)), 1) if paes_vals_loc else None
+        col_sned_prom = round(float(np.mean(sned_vals_loc)), 1) if sned_vals_loc else None
 
         j_dist = float(jardin_dists[i])
         j_1k = int(jard_1k[i])
@@ -845,7 +1082,7 @@ def main() -> None:
         s_sc_cnt = 100.0 * (1.0 - math.exp(-sc_1k_i / 2.0))
         score_parvularia = round(min(100.0, 0.40 * s_j_dist + 0.35 * s_j_cnt + 0.25 * s_sc_cnt), 1)
 
-        score_educacion = round(0.65 * score_colegios + 0.35 * score_parvularia, 1)
+        score_educacion = round(0.80 * score_colegios + 0.20 * score_parvularia, 1)
 
         s_salud_dist = 100.0 * math.exp(-s_dist / 1400.0)
         s_salud_cnt = 100.0 * (1.0 - math.exp(-s_1500 / 4.5))
@@ -883,6 +1120,15 @@ def main() -> None:
             "colegios_pagados_1km": cp_1k,
             "colegios_subv_1km": cs_1k,
             "colegios_mun_1km": cm_1k,
+            "colegios_regulares_2km": n_reg_2k,
+            "colegios_alto_2km": c_alto_2k,
+            "colegios_excelencia_2km": c_exc_2k,
+            "colegios_paes_prom": col_paes_prom,
+            "colegios_sned_prom": col_sned_prom,
+            "mejor_colegio_cercano": best_col["nombre"],
+            "mejor_colegio_dist_m": best_col_dist_m,
+            "mejor_colegio_calidad": best_col["calidad_score"],
+            "mejor_colegio_paes": best_col["paes_prom"],
             "jardin_dist_m": int(round(j_dist)),
             "jardin_cercano": parvularia[int(jardin_idxs[i])]["nombre"],
             "jardines_1km": j_1k,
@@ -895,6 +1141,8 @@ def main() -> None:
             "farmacias_1km": fm_1k,
             "parques_1km": pk_1k,
             "score_transporte": score_transporte,
+            "score_calidad_colegios": score_calidad_colegios,
+            "score_acceso_colegios": score_acceso_colegios,
             "score_colegios": score_colegios,
             "score_parvularia": score_parvularia,
             "score_educacion": score_educacion,
@@ -946,6 +1194,15 @@ def main() -> None:
             "colegios_pagados_1km": row["colegios_pagados_1km"],
             "colegios_subv_1km": row["colegios_subv_1km"],
             "colegios_mun_1km": row["colegios_mun_1km"],
+            "colegios_regulares_2km": row["colegios_regulares_2km"],
+            "colegios_alto_2km": row["colegios_alto_2km"],
+            "colegios_excelencia_2km": row["colegios_excelencia_2km"],
+            "colegios_paes_prom": None if pd.isna(row["colegios_paes_prom"]) else float(row["colegios_paes_prom"]),
+            "colegios_sned_prom": None if pd.isna(row["colegios_sned_prom"]) else float(row["colegios_sned_prom"]),
+            "mejor_colegio_cercano": row["mejor_colegio_cercano"],
+            "mejor_colegio_dist_m": row["mejor_colegio_dist_m"],
+            "mejor_colegio_calidad": row["mejor_colegio_calidad"],
+            "mejor_colegio_paes": None if pd.isna(row["mejor_colegio_paes"]) else float(row["mejor_colegio_paes"]),
             "jardin_dist_m": row["jardin_dist_m"],
             "jardin_cercano": row["jardin_cercano"],
             "jardines_1km": row["jardines_1km"],
@@ -958,6 +1215,8 @@ def main() -> None:
             "farmacias_1km": row["farmacias_1km"],
             "parques_1km": row["parques_1km"],
             "score_transporte": row["score_transporte"],
+            "score_calidad_colegios": row["score_calidad_colegios"],
+            "score_acceso_colegios": row["score_acceso_colegios"],
             "score_colegios": row["score_colegios"],
             "score_parvularia": row["score_parvularia"],
             "score_educacion": row["score_educacion"],
@@ -993,11 +1252,23 @@ def main() -> None:
     cnt_metro = count_by_comuna(metro)
     cnt_salud = count_by_comuna(salud)
     cnt_col = count_by_comuna(colegios)
+    cnt_col_reg = count_by_comuna(reg_colegios)
+    cnt_col_eval = count_by_comuna(eval_colegios)
+    cnt_col_alto = count_by_comuna([c for c in eval_colegios if c["calidad_score"] >= 68.0])
+    cnt_col_exc = count_by_comuna([c for c in reg_colegios if c["sned_excelencia"]])
     cnt_jard = count_by_comuna(parvularia)
     cnt_sc = count_by_comuna(salas_cuna)
     cnt_sup = count_by_comuna(supermercados)
     cnt_far = count_by_comuna(farmacias)
     cnt_pk = count_by_comuna(parques)
+
+    com_paes_lists: dict[int, list[float]] = {}
+    com_sned_lists: dict[int, list[float]] = {}
+    for c in reg_colegios:
+        if c["paes_prom"] is not None:
+            com_paes_lists.setdefault(c["cod_comuna"], []).append(c["paes_prom"])
+        if c["sned_efectiv"] is not None:
+            com_sned_lists.setdefault(c["cod_comuna"], []).append(c["sned_efectiv"])
 
     out_comunas = []
     for f in comunas_features:
@@ -1028,6 +1299,8 @@ def main() -> None:
             "score_gravedad_cead": sec["score_gravedad_cead"],
             "score_seguridad": sec["score_seguridad"],
             "score_transporte": round(float(grp["score_transporte"].mean()), 1),
+            "score_calidad_colegios": round(float(grp["score_calidad_colegios"].mean()), 1),
+            "score_acceso_colegios": round(float(grp["score_acceso_colegios"].mean()), 1),
             "score_colegios": round(float(grp["score_colegios"].mean()), 1),
             "score_parvularia": round(float(grp["score_parvularia"].mean()), 1),
             "score_educacion": round(float(grp["score_educacion"].mean()), 1),
@@ -1036,6 +1309,12 @@ def main() -> None:
             "metro_dist_mediana_m": int(round(float(grp["metro_dist_m"].median()))),
             "estaciones_metro_total": cnt_metro.get(cod, 0),
             "colegios_total": cnt_col.get(cod, 0),
+            "colegios_regulares_total": cnt_col_reg.get(cod, 0),
+            "colegios_evaluados_total": cnt_col_eval.get(cod, 0),
+            "colegios_alto_total": cnt_col_alto.get(cod, 0),
+            "colegios_excelencia_total": cnt_col_exc.get(cod, 0),
+            "colegios_paes_prom": round(float(np.mean(com_paes_lists[cod])), 1) if com_paes_lists.get(cod) else None,
+            "colegios_sned_prom": round(float(np.mean(com_sned_lists[cod])), 1) if com_sned_lists.get(cod) else None,
             "jardines_total": cnt_jard.get(cod, 0),
             "salas_cuna_total": cnt_sc.get(cod, 0),
             "salud_total": cnt_salud.get(cod, 0),
@@ -1091,6 +1370,10 @@ def main() -> None:
             "metro_combinaciones": len(metro_comb),
             "salud": len(salud),
             "educacion": len(colegios),
+            "colegios_regulares": calidad_calib["colegios_regulares"],
+            "colegios_evaluados": calidad_calib["colegios_evaluados"],
+            "colegios_alto_rendimiento": calidad_calib["colegios_alto_rendimiento"],
+            "colegios_excelencia_sned": calidad_calib["colegios_excelencia_sned"],
             "jardines_infantiles": len(parvularia),
             "salas_cuna": len(salas_cuna),
             "supermercados": len(supermercados),
@@ -1101,6 +1384,15 @@ def main() -> None:
         "file_sizes_bytes": sizes,
         "cead_periodo": cead_period,
         "enusc_periodo": enusc_period,
+        "paes_periodo": "2026",
+        "sned_periodo": "2026-2027",
+        "calidad_escolar_calibracion": {
+            "n_calibracion": calidad_calib["n_calibracion"],
+            "r": calidad_calib["r"],
+            "rmse_paes": calidad_calib["rmse_paes"],
+            "slope": calidad_calib["slope"],
+            "intercept": calidad_calib["intercept"],
+        },
         "precios_referencia": prices_raw["metadata"],
         "fuentes": {
             "limites_comunales": "caracena/chile-geojson (base BCN / IDE Chile)",
@@ -1108,13 +1400,15 @@ def main() -> None:
             "seguridad_cead": f"CEAD Subsecretaría de Prevención del Delito ({cead_period}) vía bastianolea/delincuencia_chile + proyecciones población INE",
             "salud": "DEIS / MINSAL — Establecimientos de Salud Vigentes (datos.gob.cl)",
             "educacion": "MINEDUC — Directorio Oficial de Establecimientos Educacionales 2026",
+            "calidad_escolar": "MINEDUC Datos Abiertos — PAES 2026 (Inscritos y Puntajes) + SNED 2026-2027 (EFECTIVR basado en SIMCE y Excelencia Académica)",
             "parvularia": "Geoportal IDE Chile (MINEDUC / JUNJI / Fundación Integra) + Resumen Educación Parvularia 2025",
             "transporte_y_servicios": "OpenStreetMap (Overpass API) — Metro (con 17 combinaciones), paraderos bus, supermercados, farmacias y parques",
         },
         "formulas_scores": {
             "score_seguridad": "65% score_enusc (inverso lineal P5-P95 de enusc_vhdv_pct) + 35% score_gravedad_cead (inverso log1p P5-P95 de 10*homicidios_100k + lesiones_graves_100k), rango [12, 96]",
             "score_transporte": "45% exp(-metro_dist_m/1800) + 25% exp(-metro_comb_dist_m/2400) + 10% (metro_1km + metro_comb_1km)/3 + 20% paraderos_500m/12",
-            "score_educacion": "65% score_colegios (88% densidad 1km + 12% diversidad) + 35% score_parvularia (40% dist jardín + 35% jardines 1km + 25% salas cuna 1km)",
+            "score_calidad_colegios": "PAES 2026 + SNED 2026-2027 (EFECTIVR calibrado linealmente a escala PAES, [440, 860] -> [5, 100]); por hexágono en 2 km (o 3 más cercanos): 55% top-3 calidad + 45% promedio ponderado por distancia, con factor decaimiento si dist mín > 1,5 km",
+            "score_educacion": "80% score_colegios (80% score_calidad_colegios + 20% score_acceso_colegios en 2 km) + 20% score_parvularia (40% dist jardín + 35% jardines 1 km + 25% salas cuna 1 km)",
             "score_salud": "45% exp(-salud_dist_m/1400) + 25% (1-exp(-salud_1500m/4.5)) + 30% (1-exp(-urgencia_2km/2))",
             "score_servicios": "40% (1-exp(-super_1km/2)) + 25% (1-exp(-farma_1km/4)) + 35% (1-exp(-parques_1km/3.5))",
             "factor_micro_precio": "Proxy de accesibilidad local normalizado a media 1.00 por comuna, acotado [0.85, 1.20]",

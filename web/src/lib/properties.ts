@@ -121,6 +121,7 @@ export function evaluateUserProperty(
       score_seguridad: hex.score_seguridad,
       score_transporte: hex.score_transporte,
       score_educacion: hex.score_educacion,
+      score_calidad_colegios: hex.score_calidad_colegios,
       score_salud: hex.score_salud,
       score_servicios: hex.score_servicios,
     },
@@ -230,11 +231,29 @@ export function buildProsAndCons(
   }
 
   if (prefs.pesos.educacion >= 15) {
-    if (env.score_educacion >= 70) {
+    if (env.score_calidad_colegios >= 68) {
+      const paesTxt =
+        env.colegios_paes_prom !== null ? ` · PAES prom. ${Math.round(env.colegios_paes_prom)}` : "";
+      const altoTxt =
+        isMicroOrProp && hex
+          ? ` · ${hex.colegios_alto_2km} altos en 2 km`
+          : item.kind === "comuna"
+          ? ` · ${item.props.colegios_alto_total} altos en comuna`
+          : "";
+      pros.push(
+        `Calidad escolar destacada (${env.score_calidad_colegios.toFixed(0)}/100${paesTxt}${altoTxt}).`
+      );
+    } else if (env.score_educacion >= 70) {
       pros.push(
         isMicroOrProp && hex
           ? `${hex.colegios_1km} colegios y ${hex.jardines_1km} jardines/SC (${hex.salas_cuna_1km} con sala cuna) en 1 km.`
           : `Amplia oferta escolar y parvularia comunal (${env.score_educacion.toFixed(0)}/100).`
+      );
+    } else if (env.score_calidad_colegios < 45) {
+      const paesTxt =
+        env.colegios_paes_prom !== null ? ` · PAES prom. ${Math.round(env.colegios_paes_prom)}` : "";
+      contras.push(
+        `Calidad escolar bajo el promedio (${env.score_calidad_colegios.toFixed(0)}/100${paesTxt}).`
       );
     } else if (env.score_educacion < 40) {
       contras.push(`Baja oferta escolar y de jardines infantiles cercanos (${env.score_educacion.toFixed(0)}/100).`);

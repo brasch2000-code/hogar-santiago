@@ -29,6 +29,7 @@ const HEATMAP_OPTIONS: HeatmapMetric[] = [
   "score_seguridad",
   "score_transporte",
   "score_educacion",
+  "score_calidad_colegios",
   "score_salud",
   "score_servicios",
 ];
@@ -134,21 +135,47 @@ export function MapOverlays({
                 <span className="font-mono text-[10px] text-slate-400">{metadata.counts.salud}</span>
               </label>
 
-              <label className="flex cursor-pointer items-center justify-between gap-2">
-                <span className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={layers.educacion}
-                    onChange={() => onToggleLayer("educacion")}
-                    className="h-3.5 w-3.5 rounded border-slate-300 text-emerald-600"
-                  />
-                  <span className="flex items-center gap-1.5">
-                    <span className="h-2.5 w-2.5 rounded-full bg-indigo-600" />
-                    Colegios (MINEDUC)
+              <div>
+                <label className="flex cursor-pointer items-center justify-between gap-2">
+                  <span className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={layers.educacion}
+                      onChange={() => onToggleLayer("educacion")}
+                      className="h-3.5 w-3.5 rounded border-slate-300 text-emerald-600"
+                    />
+                    <span className="flex items-center gap-1.5">
+                      <span className="h-2.5 w-2.5 rounded-full bg-indigo-600" />
+                      Colegios (PAES + SNED)
+                    </span>
                   </span>
-                </span>
-                <span className="font-mono text-[10px] text-slate-400">{metadata.counts.educacion}</span>
-              </label>
+                  <span className="font-mono text-[10px] text-slate-400">
+                    {metadata.counts.colegios_evaluados}/{metadata.counts.educacion}
+                  </span>
+                </label>
+                <div className="ml-5 mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[9.5px] text-slate-500">
+                  <span className="inline-flex items-center gap-1">
+                    <span className="h-2 w-2 rounded-full bg-emerald-600" />
+                    Alto
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="h-2 w-2 rounded-full bg-indigo-600" />
+                    M-Alto
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="h-2 w-2 rounded-full bg-amber-600" />
+                    Medio
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="h-2 w-2 rounded-full bg-rose-600" />
+                    Bajo
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="h-2 w-2 rounded-full bg-slate-400" />
+                    S.E.
+                  </span>
+                </div>
+              </div>
 
               <label className="flex cursor-pointer items-center justify-between gap-2">
                 <span className="flex items-center gap-2">

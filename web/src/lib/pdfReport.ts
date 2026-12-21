@@ -294,14 +294,16 @@ export async function generateComparisonPdf(params: {
       }),
     ],
     [
-      "Educación (Colegios + Jardines)",
+      "Educación (Calidad + Jardines)",
       ...items.map(({ item }) => {
         if (item.kind === "comuna") {
           const c = item.props;
-          return `${c.score_educacion.toFixed(1)}/100 (Col ${c.score_colegios.toFixed(0)} · Jard ${c.score_parvularia.toFixed(0)})\n${c.colegios_total} colegios · ${c.jardines_total} jardines (${c.salas_cuna_total} SC)`;
+          const paes = c.colegios_paes_prom !== null ? `PAES ${Math.round(c.colegios_paes_prom)} | ` : "";
+          return `${c.score_educacion.toFixed(1)}/100 (Cal ${c.score_calidad_colegios.toFixed(0)} · Col ${c.score_colegios.toFixed(0)} · Jard ${c.score_parvularia.toFixed(0)})\n${paes}${c.colegios_alto_total} altos · ${c.colegios_excelencia_total} exc. SNED\n${c.jardines_total} jardines (${c.salas_cuna_total} SC)`;
         }
         const h = item.kind === "property" ? item.hex : item.props;
-        return `${h.score_educacion.toFixed(1)}/100 (Col ${h.score_colegios.toFixed(0)} · Jard ${h.score_parvularia.toFixed(0)})\n${h.colegios_1km} col. en 1 km (${h.colegios_pagados_1km}p/${h.colegios_subv_1km}s/${h.colegios_mun_1km}m)\n${h.jardines_1km} jardines (${h.salas_cuna_1km} SC) · ${formatMeters(h.jardin_dist_m)}`;
+        const paes = h.colegios_paes_prom !== null ? `PAES ${Math.round(h.colegios_paes_prom)} | ` : "";
+        return `${h.score_educacion.toFixed(1)}/100 (Cal ${h.score_calidad_colegios.toFixed(0)} · Col ${h.score_colegios.toFixed(0)} · Jard ${h.score_parvularia.toFixed(0)})\n${paes}${h.colegios_alto_2km} altos · ${h.colegios_excelencia_2km} exc. (2 km)\nMejor: ${h.mejor_colegio_cercano} (${formatMeters(h.mejor_colegio_dist_m)})\n${h.jardines_1km} jardines (${h.salas_cuna_1km} SC)`;
       }),
     ],
     [
@@ -412,7 +414,7 @@ export async function generateComparisonPdf(params: {
   const notes = [
     `• Seguridad: 65% ENUSC ${metadata.enusc_periodo} SAE (INE, % hogares victimizados por delitos violentos) + 35% gravedad CEAD ${metadata.cead_periodo} (homicidios y lesiones graves por 100k hab.). La tasa DMCS se incluye solo como referencia (se infla en zonas con alta población flotante).`,
     "• Transporte: OpenStreetMap — 45% distancia al Metro más cercano, 25% distancia a las 17 estaciones de combinación, 10% densidad en 1 km (doble peso a combinación) y 20% paraderos Red en 500 m.",
-    `• Educación: 65% colegios (MINEDUC 2026, ${metadata.counts.educacion} activos) + 35% jardines infantiles y salas cuna (MINEDUC / JUNJI / Integra, ${metadata.counts.jardines_infantiles} jardines, ${metadata.counts.salas_cuna} con sala cuna). Pendiente futuro: calidad SIMCE / PAES.`,
+    `• Educación: 80% colegios (80% calidad académica PAES ${metadata.paes_periodo} + SNED/SIMCE ${metadata.sned_periodo} sobre ${metadata.counts.colegios_evaluados} colegios K-12 evaluados, 20% acceso/diversidad en 2 km) + 20% jardines infantiles y salas cuna (${metadata.counts.jardines_infantiles} jardines, ${metadata.counts.salas_cuna} con sala cuna).`,
     "• Salud: DEIS / MINSAL (839 recintos vigentes). Servicios y parques: OpenStreetMap (supermercados, farmacias y parques).",
     `• Precios: Las zonas usan valores referenciales estimados (Pieza A, UF ref. $${metadata.precios_referencia.uf_clp_referencia.toLocaleString("es-CL")}). Las opciones marcadas como 'Mi Propiedad (Pieza B)' reflejan precios reales ingresados manualmente por el usuario.`,
   ];

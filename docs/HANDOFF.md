@@ -5,7 +5,7 @@ Documento de traspaso autocontenido para continuar el desarrollo en una nueva co
 ---
 
 ## 1. Estado Actual del Proyecto
-**Todo el MVP local (Fases 0, 1, 2, 3 + Jardines Infantiles y Salas Cuna) está completo, validado, probado en navegador con 0 errores de consola y guardado en Git.**
+**Todo el MVP local (Fases 0, 1, 2, 3 + Jardines Infantiles/Salas Cuna + Calidad Académica PAES 2026 & SNED 2026–2027) está completo, validado, probado en navegador con 0 errores de consola y guardado en Git.**
 
 ### Historial de commits en `d:\Hogar`
 * `2d8506f` — Fase 0 y Fase 1: estructura, pipeline de datos abiertos Gran Santiago y esquema PostGIS.
@@ -13,11 +13,12 @@ Documento de traspaso autocontenido para continuar el desarrollo en una nueva co
 * `11625ca` — Fase 2: app web Next.js + MapLibre GL JS (Macro ↔ Micro por zoom, capas, sliders dinámicos, ranking en vivo y ficha detallada).
 * `cc63399` — Fase 3: Mis Propiedades (Pieza B), comparador lado a lado (hasta 3) con gráfico radar SVG, pros/contras automáticos y generador de informe PDF (`jspdf` + `jspdf-autotable`).
 * `92c5dd9` — Integración de **1.340 jardines infantiles y salas cuna** (`639` con sala cuna) en Educación (`65%` colegios + `35%` jardines/SC), capa rosa en el mapa, ficha, comparador, PDF y PostGIS.
+* *(este commit)* — Integración de **calidad académica de colegios (PAES 2026 + SNED 2026–2027 base SIMCE)** sobre `1.561 / 1.610` colegios regulares K-12 (`97,0%`, `r = 0,815`), capa coloreada por calidad, mapa de calor `score_calidad_colegios`, ficha, comparador, PDF y PostGIS.
 
 **Últimas verificaciones:**
 * `python pipeline/src/03_validate.py` → `VALIDACIÓN EXITOSA` (todos los checks en `[OK]`).
 * `npm run build` en `d:\Hogar\web` → `exit code 0`, 0 errores TypeScript.
-* QA visual en navegador (`http://localhost:3000`) → 0 errores de consola, `/data/pois_parvularia.geojson` HTTP `200`, Macro/Micro, combinaciones Metro, pines violetas, modal comparador, radar sin solapamiento y descarga PDF real (`informe-hogar-santiago-2026-12-21.pdf`).
+* QA visual en navegador (`http://localhost:3000`) → 0 errores de consola, `/data/pois_educacion.geojson` y `/data/hexagons_gran_santiago.geojson` HTTP `200`, calor `Calidad Colegios (PAES + SNED)`, capa coloreada `1561/2705`, `Edu` en ranking, ficha comuna/micro con PAES/SNED/mejor colegio cercano, y modal comparador resaltando mejor Educación.
 
 ---
 
@@ -60,7 +61,7 @@ d:\Hogar\
 │   ├── sql\
 │   │   └── 001_postgis_schema.sql       # Esquema Supabase/PostGIS idempotente listo para Fase 4
 │   └── src\
-│       ├── 01_fetch_raw.py              # Descarga BCN, DEIS, MINEDUC 2026, Parvularia WFS+2025, CEAD, INE, ENUSC, OSM
+│       ├── 01_fetch_raw.py              # Descarga BCN, DEIS, MINEDUC 2026, Parvularia WFS+2025, PAES 2026, SNED 2026-27, CEAD, INE, ENUSC, OSM
 │       ├── 02_build_datasets.py         # Grilla hexagonal (450 m), cKDTree, puntajes y exportación GeoJSON
 │       └── 03_validate.py               # Controles automáticos y tablas de control
 └── web\
@@ -90,10 +91,12 @@ d:\Hogar\
 
 ### Conteos validados (`pipeline/data/processed/metadata.json`)
 * **37 comunas** del Gran Santiago (32 Provincia de Santiago + Puente Alto, San Bernardo, Padre Hurtado, Colina y Lampa).
-* **2.533 hexágonos urbanos** (`450 m` de radio; `hexagons_gran_santiago.geojson` = `3,19 MB`).
+* **2.533 hexágonos urbanos** (`450 m` de radio; `hexagons_gran_santiago.geojson` = `3,98 MB`).
 * **127 estaciones de Metro** deduplicadas, con las **17 combinaciones** etiquetadas (`es_combinacion: true`, `lineas_comb`).
 * **839 establecimientos de salud** vigentes (DEIS / MINSAL, `datos.gob.cl`).
-* **2.705 colegios vigentes** (MINEDUC Directorio Oficial 2026).
+* **2.705 colegios vigentes** (MINEDUC Directorio Oficial 2026): **`1.610` regulares K-12**, **`1.561` evaluados (`97,0%`)**, **`130` de rendimiento Alto (`>= 68`)** y **`443` Excelencia Académica SNED**.
+  * **PAES 2026** (MINEDUC Datos Abiertos, pre-agregado por `RBD`, cohorte egreso 2025 con fallback a proceso 2026 si `n >= 5`).
+  * **SNED 2026–2027** (MINEDUC Datos Abiertos): `EFECTIVR` (base **SIMCE**) + `SEL` (Excelencia `100%` / `60%`). Calibración lineal empírica: `PAES_eq = 308.1 + 5.30 * EFECTIVR` (`r = 0.815`, `RMSE = 34.1`, `n = 702`).
 * **1.340 jardines infantiles y salas cuna** (**`639` con sala cuna**) — Geoportal IDE Chile WFS (MINEDUC / JUNJI / Integra) + Resumen Parvularia 2025.
   * *Nota:* En el sector oriente (Vitacura, Las Condes, Providencia) aparecen menos jardines porque muchos jardines particulares funcionan fuera de SIGE/JUNJI/Integra.
 * **Servicios (OSM):** `508` supermercados, `1.224` farmacias, `1.787` parques con nombre + `12.147` paraderos Red indexados.
@@ -103,7 +106,8 @@ d:\Hogar\
 * **`score_precio`:** Evaluado en el cliente según presupuesto máx. y superficie (`<=70%`: 100 pts; `70–100%`: 100→72; `100–130%`: 72→25; `130–165%`: 25→0). Precios micro = precio comunal Pieza A × `factor_micro_precio` (`[0.85, 1.20]`, media `1.00` por comuna).
 * **`score_seguridad`:** `65%` `score_enusc` (inverso lineal P5–P95 de `% hogares victimizados delitos violentos`) + `35%` `score_gravedad_cead` (inverso `log1p` P5–P95 de `10*homicidios_100k + lesiones_graves_100k`). Se expone también `dmcs_tasa_100k` solo como referencia (se infla por población flotante en comunas comerciales).
 * **`score_transporte` (micro):** `45%` `exp(-metro_dist_m/1800)` + `25%` `exp(-metro_comb_dist_m/2400)` + `10%` `(metro_1km + metro_comb_1km)/3` + `20%` `paraderos_500m/12`.
-* **`score_educacion` (micro):** **`65%` `score_colegios`** (`88%` densidad en 1 km + `12%` diversidad dependencias) + **`35%` `score_parvularia`** (`40%` `exp(-jardin_dist_m/900)` + `35%` jardines en 1 km + `25%` salas cuna en 1 km).
+* **`score_calidad_colegios` (micro):** Sobre colegios regulares K-12 evaluados en `2 km` (o los `3` más cercanos): `PAES_eq` (`70%` PAES + `30%` SNED calibrado si existen ambos) mapeado `[440, 860] -> [5, 100]`; `55%` top-3 calidad + `45%` promedio ponderado por `exp(-dist/1400)`, con decaimiento si el más cercano está `> 1,5 km`.
+* **`score_educacion` (micro):** **`80%` `score_colegios`** (`80%` `score_calidad_colegios` + `20%` `score_acceso_colegios` en `2 km`) + **`20%` `score_parvularia`** (`40%` `exp(-jardin_dist_m/900)` + `35%` jardines en 1 km + `25%` salas cuna en 1 km).
 * **`score_salud` (micro):** `45%` `exp(-salud_dist_m/1400)` + `25%` centros en 1,5 km + `30%` urgencias/hospitales en 2 km.
 * **`score_servicios` (micro):** `40%` supermercados 1 km + `25%` farmacias 1 km + `35%` parques 1 km.
 
@@ -116,7 +120,10 @@ d:\Hogar\
 2. **CSVs chilenos:**
    * DEIS y MINEDUC EE usan `;`, decimales con `,` y `utf-8-sig`.
    * `mineduc_parvularia_2025.csv` usa `,` como separador.
+   * **SNED 2026–2027 CSV (`20260409_SNED_2026_2027.csv`) usa encoding `latin1`**, `;` y coma decimal.
    * **JUNJI (`origen=2`) y Fundación Integra (`origen=3`) dejan `ESTADO_ESTAB_M` como `NaN` o `0`**, solo `origen=1` usa `1`.
+   * **Establecimientos no regulares (adultos, especiales de lenguaje, jardines MINEDUC)** se excluyen de `score_calidad_colegios` filtrando `ENS_01..ENS_11` (`110` básica, `310..910` media) para no sesgar a la baja los barrios.
+   * **Agencia de Calidad (`informacionestadistica.agenciaeducacion.cl`):** El endpoint `rest/archivo/obtener?uuid=...` devuelve `"No se ha logrado obtener el documento."` (caída de su Alfresco); por eso la calidad se construye con **PAES 2026 + SNED 2026–2027 (`EFECTIVR` base SIMCE)**.
 3. **Overpass API:** Exige header `User-Agent` personalizado (sin él responde `406`) y rotación entre espejos por `502`/`504`.
 4. **Caché CSS de Turbopack:** Si se agregan clases nuevas de Tailwind v4 y no se reflejan tras reiniciar `dev`, borrar `d:\Hogar\web\.next` y levantar `npm run dev`.
 5. **IDs de hexágonos y `localStorage`:** Al regenerar la grilla hexagonal el conteo puede variar ligeramente (desplazando `hex_id`). `HogarExplorer.tsx` y `PropertiesPanel.tsx` ya usan fallback `findNearestHexagon(lon, lat)` vía `resolveHexForProperty` para no perder propiedades guardadas.
@@ -128,8 +135,8 @@ d:\Hogar\
 ## 6. Próximas Tareas Priorizadas (para el nuevo chat)
 
 ### A. Mejoras de calidad de datos (pedidas por el usuario)
-1. **Calidad de colegios (no solo cercanía):**
-   * Cruzar puntajes **SIMCE**, **PAES** y/o **Categoría de Desempeño** (Agencia de Calidad de la Educación / MINEDUC Datos Abiertos) por código **`RBD`** sobre `mineduc_ee.csv`.
+1. **Calidad de colegios (COMPLETADO — PAES 2026 + SNED 2026–2027):**
+   * Ya integrado sobre `1.561 / 1.610` colegios regulares K-12. Cuando la Agencia de Calidad restaure su servidor Alfresco, se podrá sumar opcionalmente el puntaje **SIMCE** directo por grado y la **Categoría de Desempeño** oficial.
    * Opcional: complementar jardines infantiles particulares fuera de SIGE/JUNJI/Integra (especialmente sector oriente) con `amenity=kindergarten` / `childcare` de OpenStreetMap (deduplicados contra los 1.340 oficiales).
 2. **Sectorización micro de seguridad:**
    * Investigar **cuadrantes STOP de Carabineros** o polígonos/reportes municipales de seguridad para diferenciar riesgo intra-comunal (manteniendo ENUSC 2024 + CEAD 2025 como ancla comunal y mostrando los datos crudos).

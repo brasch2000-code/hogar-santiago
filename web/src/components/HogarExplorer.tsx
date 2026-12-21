@@ -560,6 +560,8 @@ export function HogarExplorer() {
           ufClpRef={ufClpRef}
           enuscPeriodo={datasets.metadata.enusc_periodo}
           ceadPeriodo={datasets.metadata.cead_periodo}
+          paesPeriodo={datasets.metadata.paes_periodo}
+          snedPeriodo={datasets.metadata.sned_periodo}
           inCompare={compareKeys.has(selectedCompareKey)}
           compareFull={compareFull}
           onToggleCompare={handleToggleCompareSelected}

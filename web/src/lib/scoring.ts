@@ -32,7 +32,8 @@ export const METRIC_LABELS: Record<HeatmapMetric, string> = {
   score_precio: "Asequibilidad (Precio)",
   score_seguridad: "Seguridad (ENUSC + CEAD)",
   score_transporte: "Transporte (Metro + Comb.)",
-  score_educacion: "Educación (Colegios + Jardines)",
+  score_educacion: "Educación (Calidad + Jardines)",
+  score_calidad_colegios: "Calidad Colegios (PAES + SNED)",
   score_salud: "Salud (DEIS)",
   score_servicios: "Servicios y parques",
 };
@@ -167,6 +168,7 @@ export function evaluateZone(
       score_seguridad: props.score_seguridad,
       score_transporte: props.score_transporte,
       score_educacion: props.score_educacion,
+      score_calidad_colegios: props.score_calidad_colegios,
       score_salud: props.score_salud,
       score_servicios: props.score_servicios,
     },
