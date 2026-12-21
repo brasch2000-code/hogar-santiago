@@ -55,15 +55,43 @@ def main() -> int:
     n_com = len(comunas_fc["features"])
     check(n_com == 37, f"Comunas count == 37 (got {n_com})", errors)
     df_c = pd.DataFrame([f["properties"] for f in comunas_fc["features"]])
-    req_c = ["cod_comuna", "comuna", "dmcs_tasa_100k", "score_seguridad", "venta_uf_m2_depto", "arriendo_clp_m2_depto"]
-    check(not df_c[req_c].isna().any().any(), "Comunas: sin nulos en seguridad ni precios", errors)
+    req_c = [
+        "cod_comuna",
+        "comuna",
+        "enusc_vhdv_pct",
+        "homicidios_tasa_100k",
+        "lesiones_graves_tasa_100k",
+        "dmcs_tasa_100k",
+        "score_enusc",
+        "score_gravedad_cead",
+        "score_seguridad",
+        "venta_uf_m2_depto",
+        "arriendo_clp_m2_depto",
+    ]
+    check(not df_c[req_c].isna().any().any(), "Comunas: sin nulos en seguridad (ENUSC/CEAD) ni precios", errors)
+
+    # Sanity checks de seguridad compuestos
+    sec_by_name = dict(zip(df_c["comuna"], df_c["score_seguridad"]))
+    check(sec_by_name["Vitacura"] > sec_by_name["Puente Alto"], f"Seguridad: Vitacura ({sec_by_name['Vitacura']}) > Puente Alto ({sec_by_name['Puente Alto']})", errors)
+    check(sec_by_name["Las Condes"] > sec_by_name["Puente Alto"], f"Seguridad: Las Condes ({sec_by_name['Las Condes']}) > Puente Alto ({sec_by_name['Puente Alto']})", errors)
+    check(sec_by_name["Providencia"] > sec_by_name["Santiago"], f"Seguridad: Providencia ({sec_by_name['Providencia']}) > Santiago ({sec_by_name['Santiago']})", errors)
+    check(sec_by_name["Lo Barnechea"] > sec_by_name["La Pintana"], f"Seguridad: Lo Barnechea ({sec_by_name['Lo Barnechea']}) > La Pintana ({sec_by_name['La Pintana']})", errors)
 
     # 2. Hexagons checks
     n_hex = len(hex_fc["features"])
     check(1200 <= n_hex <= 4500, f"Hexágonos en rango [1200, 4500] (got {n_hex})", errors)
     df_h = pd.DataFrame([f["properties"] for f in hex_fc["features"]])
-    score_cols = ["score_transporte", "score_educacion", "score_salud", "score_servicios", "score_seguridad"]
-    check(not df_h[score_cols].isna().any().any(), "Hexágonos: sin NaNs/nulos en puntajes", errors)
+    score_cols = [
+        "score_transporte",
+        "score_educacion",
+        "score_salud",
+        "score_servicios",
+        "score_seguridad",
+        "score_enusc",
+        "score_gravedad_cead",
+    ]
+    extra_nonnull = ["metro_comb_dist_m", "enusc_vhdv_pct", "homicidios_tasa_100k", "lesiones_graves_tasa_100k"]
+    check(not df_h[score_cols + extra_nonnull].isna().any().any(), "Hexágonos: sin NaNs/nulos en puntajes ni métricas ENUSC/CEAD/combinación", errors)
     for col in score_cols:
         mn, mx = float(df_h[col].min()), float(df_h[col].max())
         check(0.0 <= mn and mx <= 100.0, f"{col} en [0, 100] (min={mn:.1f}, max={mx:.1f})", errors)
@@ -77,6 +105,7 @@ def main() -> int:
 
     # 3. POI counts
     n_metro = len(metro_fc["features"])
+    n_comb = sum(1 for f in metro_fc["features"] if f["properties"].get("es_combinacion"))
     n_salud = len(salud_fc["features"])
     n_edu = len(edu_fc["features"])
     serv_cats = pd.Series([f["properties"]["categoria"] for f in serv_fc["features"]]).value_counts().to_dict()
@@ -85,6 +114,7 @@ def main() -> int:
     n_pk = serv_cats.get("parque", 0)
 
     check(110 <= n_metro <= 165, f"Estaciones Metro deduplicadas en [110, 165] (got {n_metro})", errors)
+    check(n_comb == 17, f"Estaciones Metro combinación == 17 (got {n_comb})", errors)
     check(n_salud >= 200, f"Centros de salud DEIS >= 200 (got {n_salud})", errors)
     check(n_edu >= 500, f"Colegios MINEDUC >= 500 (got {n_edu})", errors)
     check(n_sup >= 150, f"Supermercados OSM >= 150 (got {n_sup})", errors)
@@ -96,36 +126,57 @@ def main() -> int:
     check(hex_size_mb < 6.0, f"Tamaño hexagons_gran_santiago.geojson < 6 MB ({hex_size_mb:.2f} MB)", errors)
 
     # 5. Summary sanity-check table
-    print("\n=== TABLA DE CONTROL — COMUNAS DE REFERENCIA (CEAD " + meta["cead_periodo"] + ") ===")
+    print(f"\n=== TABLA DE CONTROL — COMUNAS (ENUSC {meta['enusc_periodo']} + CEAD {meta['cead_periodo']}) ===")
     sub = df_c[df_c["comuna"].isin(SAMPLE_COMUNAS)].copy()
     sub["orden"] = sub["comuna"].apply(lambda x: SAMPLE_COMUNAS.index(x))
     sub = sub.sort_values("orden")[
         [
             "comuna",
-            "hex_count",
-            "venta_uf_m2_depto",
-            "arriendo_clp_m2_depto",
+            "enusc_vhdv_pct",
+            "homicidios_tasa_100k",
+            "lesiones_graves_tasa_100k",
             "dmcs_tasa_100k",
             "score_seguridad",
             "score_transporte",
-            "score_servicios",
-            "metro_dist_mediana_m",
         ]
     ]
     print(sub.to_string(index=False))
 
-    print("\n=== TOP 5 COMUNAS POR SCORE SEGURIDAD (menor tasa DMCS) ===")
+    print("\n=== TOP 5 COMUNAS POR SCORE SEGURIDAD (compuesto ENUSC + gravedad CEAD) ===")
     print(
-        df_c.sort_values("dmcs_tasa_100k")[["comuna", "poblacion", "dmcs_tasa_100k", "score_seguridad"]]
+        df_c.sort_values("score_seguridad", ascending=False)[
+            ["comuna", "enusc_vhdv_pct", "homicidios_tasa_100k", "lesiones_graves_tasa_100k", "score_seguridad"]
+        ]
         .head(5)
         .to_string(index=False)
     )
-    print("\n=== BOTTOM 5 COMUNAS POR SCORE SEGURIDAD (mayor tasa DMCS) ===")
+    print("\n=== BOTTOM 5 COMUNAS POR SCORE SEGURIDAD (compuesto ENUSC + gravedad CEAD) ===")
     print(
-        df_c.sort_values("dmcs_tasa_100k", ascending=False)[["comuna", "poblacion", "dmcs_tasa_100k", "score_seguridad"]]
+        df_c.sort_values("score_seguridad")[
+            ["comuna", "enusc_vhdv_pct", "homicidios_tasa_100k", "lesiones_graves_tasa_100k", "score_seguridad"]
+        ]
         .head(5)
         .to_string(index=False)
     )
+
+    print("\n=== COMPARACIÓN MICRO: HEXÁGONOS CERCA DE COMBINACIÓN vs LÍNEA SIMPLE ===")
+    near_comb = (
+        df_h[(df_h["metro_comb_dist_m"] <= 500) & (df_h["metro_comb_cercano"].isin(["Plaza Egaña", "Tobalaba", "Irarrázaval"]))]
+        .sort_values("metro_comb_dist_m")
+        .drop_duplicates("metro_comb_cercano")
+        .head(3)
+    )
+    near_single = (
+        df_h[(df_h["metro_dist_m"] <= 500) & (df_h["metro_comb_dist_m"] >= 1800) & (~df_h["metro_cercano_comb"])]
+        .sort_values("metro_comb_dist_m", ascending=False)
+        .drop_duplicates("metro_cercano")
+        .head(3)
+    )
+    cols_m = ["hex_id", "comuna", "metro_cercano", "metro_dist_m", "metro_comb_cercano", "metro_comb_dist_m", "paraderos_500m", "score_transporte"]
+    print("-- Cerca de combinación (<= 500 m):")
+    print(near_comb[cols_m].to_string(index=False))
+    print("-- Cerca de estación simple (<= 500 m, comb >= 1800 m):")
+    print(near_single[cols_m].to_string(index=False))
 
     if errors:
         print(f"\nVALIDACIÓN FALLÓ ({len(errors)} errores):")

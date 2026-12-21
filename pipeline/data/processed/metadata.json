@@ -1,11 +1,12 @@
 {
-  "generated_at_utc": "2026-12-21T05:09:24.055856+00:00",
+  "generated_at_utc": "2026-12-21T05:31:41.438547+00:00",
   "region": "Gran Santiago (37 comunas)",
   "hex_radius_m": 450.0,
   "counts": {
     "comunas": 37,
     "hexagons": 2531,
     "metro": 127,
+    "metro_combinaciones": 17,
     "salud": 839,
     "educacion": 2705,
     "supermercados": 508,
@@ -14,14 +15,15 @@
     "paraderos_bus_indexados": 12147
   },
   "file_sizes_bytes": {
-    "comunas_gran_santiago.geojson": 99779,
-    "hexagons_gran_santiago.geojson": 2313707,
-    "pois_metro.geojson": 22534,
+    "comunas_gran_santiago.geojson": 105393,
+    "hexagons_gran_santiago.geojson": 2968362,
+    "pois_metro.geojson": 29589,
     "pois_salud.geojson": 246139,
     "pois_educacion.geojson": 786936,
     "pois_servicios.geojson": 746499
   },
   "cead_periodo": "2025",
+  "enusc_periodo": "2024",
   "precios_referencia": {
     "uf_clp_referencia": 39500,
     "fecha_actualizacion": "2026-12",
@@ -36,14 +38,15 @@
   },
   "fuentes": {
     "limites_comunales": "caracena/chile-geojson (base BCN / IDE Chile)",
-    "seguridad": "CEAD Subsecretaría de Prevención del Delito (2025) vía bastianolea/delincuencia_chile + proyecciones población INE",
+    "seguridad_enusc": "INE — ENUSC 2024 Estimación de Áreas Pequeñas (SAE), % hogares victimizados por delitos violentos",
+    "seguridad_cead": "CEAD Subsecretaría de Prevención del Delito (2025) vía bastianolea/delincuencia_chile + proyecciones población INE",
     "salud": "DEIS / MINSAL — Establecimientos de Salud Vigentes (datos.gob.cl)",
     "educacion": "MINEDUC — Directorio Oficial de Establecimientos Educacionales 2026",
-    "transporte_y_servicios": "OpenStreetMap (Overpass API) — Metro, paraderos bus, supermercados, farmacias y parques"
+    "transporte_y_servicios": "OpenStreetMap (Overpass API) — Metro (con 17 combinaciones), paraderos bus, supermercados, farmacias y parques"
   },
   "formulas_scores": {
-    "score_seguridad": "Inverso de log(dmcs_tasa_100k) escalado robusto P5-P95 a [10, 95] por comuna",
-    "score_transporte": "65% exp(-metro_dist_m/1900) + 10% metro_1km/2 + 25% paraderos_500m/12",
+    "score_seguridad": "65% score_enusc (inverso lineal P5-P95 de enusc_vhdv_pct) + 35% score_gravedad_cead (inverso log1p P5-P95 de 10*homicidios_100k + lesiones_graves_100k), rango [12, 96]",
+    "score_transporte": "45% exp(-metro_dist_m/1800) + 25% exp(-metro_comb_dist_m/2400) + 10% (metro_1km + metro_comb_1km)/3 + 20% paraderos_500m/12",
     "score_educacion": "88% (1-exp(-colegios_1km/5.5)) + 12% diversidad_dependencias/3",
     "score_salud": "45% exp(-salud_dist_m/1400) + 25% (1-exp(-salud_1500m/4.5)) + 30% (1-exp(-urgencia_2km/2))",
     "score_servicios": "40% (1-exp(-super_1km/2)) + 25% (1-exp(-farma_1km/4)) + 35% (1-exp(-parques_1km/3.5))",

@@ -13,10 +13,17 @@ create table if not exists public.comunas (
   area_km2 numeric(10, 3),
   geom geometry(MultiPolygon, 4326) not null,
   centroide geometry(Point, 4326),
-  -- Métricas de seguridad (CEAD)
+  -- Métricas de seguridad (ENUSC INE SAE + CEAD)
   cead_periodo text,
+  enusc_periodo text,
+  enusc_vhdv_pct numeric(5, 2),
   delitos_total integer,
   delitos_tasa_100k numeric(10, 2),
+  dmcs_tasa_100k numeric(10, 2),
+  homicidios_tasa_100k numeric(8, 2),
+  lesiones_graves_tasa_100k numeric(8, 2),
+  score_enusc numeric(5, 2),
+  score_gravedad_cead numeric(5, 2),
   score_seguridad numeric(5, 2),
   -- Sub-puntajes agregados (0-100)
   score_transporte numeric(5, 2),
@@ -46,7 +53,11 @@ create table if not exists public.hexagons (
   -- Métricas espaciales reales
   metro_dist_m integer,
   metro_cercano text,
+  metro_cercano_comb boolean default false,
   metro_1km integer default 0,
+  metro_comb_dist_m integer,
+  metro_comb_cercano text,
+  metro_comb_1km integer default 0,
   paraderos_500m integer default 0,
   colegios_1km integer default 0,
   colegios_pagados_1km integer default 0,
@@ -59,12 +70,19 @@ create table if not exists public.hexagons (
   supermercados_1km integer default 0,
   farmacias_1km integer default 0,
   parques_1km integer default 0,
+  -- Métricas de seguridad heredadas de comuna
+  enusc_vhdv_pct numeric(5, 2),
+  homicidios_tasa_100k numeric(8, 2),
+  lesiones_graves_tasa_100k numeric(8, 2),
+  dmcs_tasa_100k numeric(10, 2),
   -- Sub-puntajes (0-100)
   score_transporte numeric(5, 2) not null,
   score_educacion numeric(5, 2) not null,
   score_salud numeric(5, 2) not null,
   score_servicios numeric(5, 2) not null,
   score_seguridad numeric(5, 2) not null,
+  score_enusc numeric(5, 2),
+  score_gravedad_cead numeric(5, 2),
   -- Factor relativo de precio micro-zonal (media 1.00 dentro de cada comuna)
   factor_micro_precio numeric(5, 3) not null default 1.000,
   updated_at timestamptz not null default now()

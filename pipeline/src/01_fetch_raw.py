@@ -225,6 +225,16 @@ def fetch_cead(force: bool) -> bool:
     return ok1 and ok2 and ok3
 
 
+def fetch_enusc_sae(force: bool) -> bool:
+    print("\n4b) Victimización ENUSC 2024 SAE (INE)")
+    url = (
+        "https://www.ine.gob.cl/docs/default-source/estadisticas-experimentales-seguridad-ciudadana/"
+        "cuadros-estadisticos/2024/tabulados-sae--enusc-2024-vhdv.xlsx"
+    )
+    dest = RAW_DIR / "enusc_2024_sae.xlsx"
+    return download_file(url, dest, force=force, timeout=60)
+
+
 def fetch_overpass_query(filename: str, query: str, force: bool = False) -> bool:
     dest = RAW_DIR / filename
     if is_cached(dest, force):
@@ -289,6 +299,7 @@ def main() -> int:
     edu_status = fetch_mineduc(args.force)
     status["mineduc"] = edu_status == "mineduc_csv"
     status["cead"] = fetch_cead(args.force)
+    status["enusc"] = fetch_enusc_sae(args.force)
 
     overpass_res = fetch_all_overpass(need_schools_fallback=(not status["mineduc"]), force=args.force)
     status["overpass"] = overpass_res
@@ -305,6 +316,7 @@ def main() -> int:
         status["comunas"]
         and status["deis"]
         and status["cead"]
+        and status["enusc"]
         and (status["mineduc"] or overpass_res.get("osm_schools.json", False))
         and all(overpass_res.get(k, False) for k in OVERPASS_QUERIES)
     )

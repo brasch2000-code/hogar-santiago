@@ -97,6 +97,27 @@ DEIS_EXCLUDE_TYPES = {
     "dispositivo incorporado por crisis sanitaria",
 }
 
+# 17 estaciones de combinación vigentes del Metro de Santiago
+METRO_COMBINACIONES = {
+    "san pablo": "L1/L5",
+    "los heroes": "L1/L2",
+    "universidad de chile": "L1/L3",
+    "baquedano": "L1/L5",
+    "los leones": "L1/L6",
+    "tobalaba": "L1/L4",
+    "santa ana": "L2/L5",
+    "puente cal y canto": "L2/L3",
+    "franklin": "L2/L6",
+    "la cisterna": "L2/L4A",
+    "plaza de armas": "L3/L5",
+    "irarrazaval": "L3/L5",
+    "nunoa": "L3/L6",
+    "plaza egana": "L3/L4",
+    "vicuna mackenna": "L4/L4A",
+    "vicente valdes": "L4/L5",
+    "nuble": "L5/L6",
+}
+
 
 def to_xy(lat: np.ndarray | float, lon: np.ndarray | float):
     x = (np.asarray(lon, dtype=float) - LON0) * M_PER_DEG_LON
@@ -231,7 +252,25 @@ def load_comunas() -> list[dict]:
     return selected
 
 
-def load_cead_security() -> tuple[dict[int, dict], str]:
+def load_enusc_2024() -> tuple[dict[int, float], str]:
+    enusc_path = RAW_DIR / "enusc_2024_sae.xlsx"
+    df = pd.read_excel(enusc_path, skiprows=2)
+    df.columns = ["cod", "comuna", "pct_vhdv", "lim_inf", "lim_sup", "tipo", "cv"]
+    df["cod"] = pd.to_numeric(df["cod"], errors="coerce")
+    df = df[df["cod"].isin(GRAN_SANTIAGO_CODES)].copy()
+    mapping = {
+        int(row["cod"]): round(float(row["pct_vhdv"]) * 100.0, 2)
+        for _, row in df.iterrows()
+        if pd.notna(row["pct_vhdv"])
+    }
+    missing = GRAN_SANTIAGO_CODES - set(mapping.keys())
+    if missing:
+        raise RuntimeError(f"ENUSC 2024 SAE incompleto, faltan comunas: {sorted(missing)}")
+    print(f"ENUSC 2024 SAE cargado: {len(mapping)} / 37 comunas")
+    return mapping, "2024"
+
+
+def load_cead_security() -> tuple[dict[int, dict], str, str]:
     df = pd.read_parquet(RAW_DIR / "cead_delincuencia.parquet")
     df["year"] = df["fecha"].astype(str).str[:4].astype(int)
     # Pick latest year with full 12 months in RM
@@ -241,51 +280,77 @@ def load_cead_security() -> tuple[dict[int, dict], str]:
     target_year = full_years[-1]
     print(f"CEAD periodo seleccionado: {target_year} (12 meses)")
 
+    enusc_map, enusc_period = load_enusc_2024()
+
     rm_y = rm[(rm["year"] == target_year) & (rm["cut_comuna"].isin(GRAN_SANTIAGO_CODES))].copy()
     rm_y["cod_comuna"] = rm_y["cut_comuna"].astype(int)
+    rm_y["delito_str"] = rm_y["delito"].astype(str)
 
     tot = rm_y.groupby("cod_comuna")["delito_n"].sum()
-    dmcs = rm_y[rm_y["delito"].astype(str).isin(DMCS_DELITOS)].groupby("cod_comuna")["delito_n"].sum()
-    viol = rm_y[rm_y["delito"].astype(str).isin(VIOLENTOS_DELITOS)].groupby("cod_comuna")["delito_n"].sum()
+    dmcs = rm_y[rm_y["delito_str"].isin(DMCS_DELITOS)].groupby("cod_comuna")["delito_n"].sum()
+    viol = rm_y[rm_y["delito_str"].isin(VIOLENTOS_DELITOS)].groupby("cod_comuna")["delito_n"].sum()
+    homic = rm_y[rm_y["delito_str"].isin({"Homicidios", "Femicidios"})].groupby("cod_comuna")["delito_n"].sum()
+    les_graves = rm_y[rm_y["delito_str"] == "Lesiones graves o gravísimas"].groupby("cod_comuna")["delito_n"].sum()
 
     # Load INE population projections for target_year
     pop_df = pd.read_csv(RAW_DIR / "censo_proyecciones_anio.csv")
     pop_y = pop_df[(pop_df["año"] == target_year) & (pop_df["cut_comuna"].isin(GRAN_SANTIAGO_CODES))]
     pop_map = dict(zip(pop_y["cut_comuna"].astype(int), pop_y["población"].astype(float)))
 
-    rates = []
+    enusc_vals = []
+    gravedad_vals = []
     out: dict[int, dict] = {}
     for cod in sorted(GRAN_SANTIAGO_CODES):
         pob = pop_map.get(cod, np.nan)
         t_all = float(tot.get(cod, 0.0))
         t_dmcs = float(dmcs.get(cod, 0.0))
         t_viol = float(viol.get(cod, 0.0))
+        t_hom = float(homic.get(cod, 0.0))
+        t_lg = float(les_graves.get(cod, 0.0))
         dmcs_100k = (t_dmcs / pob) * 100000.0 if pob and pob > 0 else np.nan
         all_100k = (t_all / pob) * 100000.0 if pob and pob > 0 else np.nan
         viol_100k = (t_viol / pob) * 100000.0 if pob and pob > 0 else np.nan
+        hom_100k = (t_hom / pob) * 100000.0 if pob and pob > 0 else 0.0
+        lg_100k = (t_lg / pob) * 100000.0 if pob and pob > 0 else 0.0
+        gravedad_idx = hom_100k * 10.0 + lg_100k
+        enusc_pct = enusc_map[cod]
+
         out[cod] = {
             "poblacion": int(round(pob)) if not np.isnan(pob) else None,
             "cead_periodo": str(target_year),
+            "enusc_periodo": enusc_period,
+            "enusc_vhdv_pct": enusc_pct,
             "delitos_total": int(round(t_all)),
             "delitos_dmcs": int(round(t_dmcs)),
             "delitos_tasa_100k": round(all_100k, 1),
             "dmcs_tasa_100k": round(dmcs_100k, 1),
             "violencia_tasa_100k": round(viol_100k, 1),
+            "homicidios_tasa_100k": round(hom_100k, 1),
+            "lesiones_graves_tasa_100k": round(lg_100k, 1),
+            "gravedad_cead_idx": round(gravedad_idx, 1),
         }
-        rates.append(dmcs_100k)
+        enusc_vals.append(enusc_pct)
+        gravedad_vals.append(math.log1p(max(gravedad_idx, 0.0)))
 
-    # Robust inverted scaling based on P5-P95 of log(dmcs_tasa_100k) to prevent commercial hubs crushing spread
-    arr = np.array(rates, dtype=float)
-    log_arr = np.log(np.clip(arr, 1.0, None))
-    lo, hi = float(np.percentile(log_arr, 5)), float(np.percentile(log_arr, 95))
-    denom = max(hi - lo, 1e-6)
+    # Composite score_seguridad: 65% ENUSC 2024 SAE + 35% CEAD 2025 severe violent crime
+    en_arr = np.array(enusc_vals, dtype=float)
+    en_lo, en_hi = float(np.percentile(en_arr, 5)), float(np.percentile(en_arr, 95))
+    en_den = max(en_hi - en_lo, 1e-6)
+
+    gr_arr = np.array(gravedad_vals, dtype=float)
+    gr_lo, gr_hi = float(np.percentile(gr_arr, 5)), float(np.percentile(gr_arr, 95))
+    gr_den = max(gr_hi - gr_lo, 1e-6)
+
     for cod, rec in out.items():
-        lv = math.log(max(rec["dmcs_tasa_100k"], 1.0))
-        norm = (lv - lo) / denom
-        score = 92.0 - 78.0 * float(np.clip(norm, 0.0, 1.0))
-        rec["score_seguridad"] = round(max(10.0, min(95.0, score)), 1)
+        en_norm = float(np.clip((rec["enusc_vhdv_pct"] - en_lo) / en_den, 0.0, 1.0))
+        gr_norm = float(np.clip((math.log1p(max(rec["gravedad_cead_idx"], 0.0)) - gr_lo) / gr_den, 0.0, 1.0))
+        score_enusc = 96.0 - 84.0 * en_norm
+        score_gravedad = 96.0 - 84.0 * gr_norm
+        rec["score_enusc"] = round(score_enusc, 1)
+        rec["score_gravedad_cead"] = round(score_gravedad, 1)
+        rec["score_seguridad"] = round(0.65 * score_enusc + 0.35 * score_gravedad, 1)
 
-    return out, str(target_year)
+    return out, str(target_year), enusc_period
 
 
 def load_metro(match_comuna) -> list[dict]:
@@ -311,6 +376,8 @@ def load_metro(match_comuna) -> list[dict]:
         cod = match_comuna(lon, lat)
         if cod is None:
             continue
+        lineas_comb = METRO_COMBINACIONES.get(norm_text(name), "")
+        es_comb = bool(lineas_comb)
         raw_pts.append({
             "id": str(el["id"]),
             "nombre": name.strip(),
@@ -319,6 +386,9 @@ def load_metro(match_comuna) -> list[dict]:
             "lon": lon,
             "cod_comuna": cod,
             "wheelchair": tags.get("wheelchair") == "yes",
+            "es_combinacion": es_comb,
+            "lineas_comb": lineas_comb,
+            "num_lineas": 2 if es_comb else 1,
         })
 
     # Deduplicate transfer nodes < 200 m with same normalized name (or < 110 m regardless)
@@ -335,7 +405,12 @@ def load_metro(match_comuna) -> list[dict]:
         if not dup:
             kept.append(p)
 
-    print(f"Metro deduplicado: {len(kept)} estaciones (desde {len(raw_pts)} nodos)")
+    matched_comb = {k["norm"] for k in kept if k["es_combinacion"]}
+    missing_comb = set(METRO_COMBINACIONES.keys()) - matched_comb
+    if missing_comb:
+        raise RuntimeError(f"Faltan estaciones de combinación Metro: {sorted(missing_comb)}")
+
+    print(f"Metro deduplicado: {len(kept)} estaciones ({len(matched_comb)} combinaciones, desde {len(raw_pts)} nodos)")
     return kept
 
 
@@ -546,9 +621,10 @@ def main() -> None:
     prices_raw = json.loads(PRICES_PATH.read_text(encoding="utf-8"))
     prices_map = {int(c["cod_comuna"]): c for c in prices_raw["comunas"]}
 
-    cead_map, cead_period = load_cead_security()
+    cead_map, cead_period, enusc_period = load_cead_security()
 
     metro = load_metro(match_comuna)
+    metro_comb = [m for m in metro if m["es_combinacion"]]
     salud = load_deis_salud(match_comuna)
     colegios = load_mineduc(match_comuna)
     supermercados = load_osm_servicios("osm_supermarkets.json", "supermercado", match_comuna)
@@ -558,6 +634,7 @@ def main() -> None:
 
     # Spatial indices
     t_metro, _ = build_tree(metro)
+    t_metro_comb, _ = build_tree(metro_comb)
     t_salud, _ = build_tree(salud)
     urg_items = [s for s in salud if s["categoria"] in ("hospital_clinica", "urgencia_sapu_sar") or s["urgencia"]]
     t_urg, _ = build_tree(urg_items)
@@ -591,9 +668,11 @@ def main() -> None:
     hex_xy = np.array([(c[0], c[1]) for c in kept], dtype=float)
 
     metro_dists, metro_idxs = t_metro.query(hex_xy, k=1)
+    comb_dists, comb_idxs = t_metro_comb.query(hex_xy, k=1)
     salud_dists, salud_idxs = t_salud.query(hex_xy, k=1)
 
     metro_1k = t_metro.query_ball_point(hex_xy, r=1000.0, return_length=True)
+    comb_1k = t_metro_comb.query_ball_point(hex_xy, r=1000.0, return_length=True)
     bus_500 = t_bus.query_ball_point(hex_xy, r=500.0, return_length=True)
     col_1k = t_colegios.query_ball_point(hex_xy, r=1000.0, return_length=True)
     col_pag_1k = t_col_pag.query_ball_point(hex_xy, r=1000.0, return_length=True)
@@ -609,6 +688,10 @@ def main() -> None:
     for i, (cx, cy, lon, lat, cod) in enumerate(kept):
         m_dist = float(metro_dists[i])
         m_1k = int(metro_1k[i])
+        mc_dist = float(comb_dists[i])
+        mc_1k = int(comb_1k[i])
+        m_near = metro[int(metro_idxs[i])]
+        mc_near = metro_comb[int(comb_idxs[i])]
         b_500 = int(bus_500[i])
         c_1k = int(col_1k[i])
         cp_1k = int(col_pag_1k[i])
@@ -621,11 +704,15 @@ def main() -> None:
         fm_1k = int(far_1k[i])
         pk_1k = int(par_1k[i])
 
-        # Sub-scores (0-100)
-        s_metro_dist = 100.0 * math.exp(-m_dist / 1900.0)
-        s_metro_cnt = 100.0 * min(m_1k / 2.0, 1.0)
+        # Sub-scores (0-100): Metro combinations boost micro score_transporte
+        s_metro_dist = 100.0 * math.exp(-m_dist / 1800.0)
+        s_comb_dist = 100.0 * math.exp(-mc_dist / 2400.0)
+        s_metro_cnt = 100.0 * min((m_1k + mc_1k) / 3.0, 1.0)
         s_bus = 100.0 * min(b_500 / 12.0, 1.0)
-        score_transporte = round(min(100.0, 0.65 * s_metro_dist + 0.10 * s_metro_cnt + 0.25 * s_bus), 1)
+        score_transporte = round(
+            min(100.0, 0.45 * s_metro_dist + 0.25 * s_comb_dist + 0.10 * s_metro_cnt + 0.20 * s_bus),
+            1,
+        )
 
         depe_div = sum(1 for x in (cp_1k, cs_1k, cm_1k) if x > 0)
         s_edu_base = 100.0 * (1.0 - math.exp(-c_1k / 5.5))
@@ -641,7 +728,8 @@ def main() -> None:
         s_pk = 100.0 * (1.0 - math.exp(-pk_1k / 3.5))
         score_servicios = round(min(100.0, 0.40 * s_sup + 0.25 * s_far + 0.35 * s_pk), 1)
 
-        score_seguridad = cead_map[cod]["score_seguridad"]
+        sec = cead_map[cod]
+        score_seguridad = sec["score_seguridad"]
 
         # Raw micro-accessibility index used to modulate comuna reference price
         micro_access = 0.45 * score_transporte + 0.35 * score_servicios + 0.20 * score_salud
@@ -655,8 +743,12 @@ def main() -> None:
             "cod_comuna": cod,
             "comuna": comuna_names[cod],
             "metro_dist_m": int(round(m_dist)),
-            "metro_cercano": metro[int(metro_idxs[i])]["nombre"],
+            "metro_cercano": m_near["nombre"],
+            "metro_cercano_comb": bool(m_near["es_combinacion"]),
             "metro_1km": m_1k,
+            "metro_comb_dist_m": int(round(mc_dist)),
+            "metro_comb_cercano": mc_near["nombre"],
+            "metro_comb_1km": mc_1k,
             "paraderos_500m": b_500,
             "colegios_1km": c_1k,
             "colegios_pagados_1km": cp_1k,
@@ -674,6 +766,12 @@ def main() -> None:
             "score_salud": score_salud,
             "score_servicios": score_servicios,
             "score_seguridad": score_seguridad,
+            "score_enusc": sec["score_enusc"],
+            "score_gravedad_cead": sec["score_gravedad_cead"],
+            "enusc_vhdv_pct": sec["enusc_vhdv_pct"],
+            "homicidios_tasa_100k": sec["homicidios_tasa_100k"],
+            "lesiones_graves_tasa_100k": sec["lesiones_graves_tasa_100k"],
+            "dmcs_tasa_100k": sec["dmcs_tasa_100k"],
             "micro_access": micro_access,
         })
 
@@ -703,7 +801,11 @@ def main() -> None:
             "lat": row["lat"],
             "metro_dist_m": row["metro_dist_m"],
             "metro_cercano": row["metro_cercano"],
+            "metro_cercano_comb": row["metro_cercano_comb"],
             "metro_1km": row["metro_1km"],
+            "metro_comb_dist_m": row["metro_comb_dist_m"],
+            "metro_comb_cercano": row["metro_comb_cercano"],
+            "metro_comb_1km": row["metro_comb_1km"],
             "paraderos_500m": row["paraderos_500m"],
             "colegios_1km": row["colegios_1km"],
             "colegios_pagados_1km": row["colegios_pagados_1km"],
@@ -721,6 +823,12 @@ def main() -> None:
             "score_salud": row["score_salud"],
             "score_servicios": row["score_servicios"],
             "score_seguridad": row["score_seguridad"],
+            "score_enusc": row["score_enusc"],
+            "score_gravedad_cead": row["score_gravedad_cead"],
+            "enusc_vhdv_pct": row["enusc_vhdv_pct"],
+            "homicidios_tasa_100k": row["homicidios_tasa_100k"],
+            "lesiones_graves_tasa_100k": row["lesiones_graves_tasa_100k"],
+            "dmcs_tasa_100k": row["dmcs_tasa_100k"],
             "factor_micro_precio": row["factor_micro_precio"],
             "venta_uf_m2_depto": round(p_base["venta_uf_m2_depto"] * mult, 1),
             "venta_uf_m2_casa": round(p_base["venta_uf_m2_casa"] * mult, 1),
@@ -764,11 +872,17 @@ def main() -> None:
             "lat": clat,
             "poblacion": sec["poblacion"],
             "cead_periodo": sec["cead_periodo"],
+            "enusc_periodo": sec["enusc_periodo"],
+            "enusc_vhdv_pct": sec["enusc_vhdv_pct"],
             "delitos_total": sec["delitos_total"],
             "delitos_dmcs": sec["delitos_dmcs"],
             "delitos_tasa_100k": sec["delitos_tasa_100k"],
             "dmcs_tasa_100k": sec["dmcs_tasa_100k"],
             "violencia_tasa_100k": sec["violencia_tasa_100k"],
+            "homicidios_tasa_100k": sec["homicidios_tasa_100k"],
+            "lesiones_graves_tasa_100k": sec["lesiones_graves_tasa_100k"],
+            "score_enusc": sec["score_enusc"],
+            "score_gravedad_cead": sec["score_gravedad_cead"],
             "score_seguridad": sec["score_seguridad"],
             "score_transporte": round(float(grp["score_transporte"].mean()), 1),
             "score_educacion": round(float(grp["score_educacion"].mean()), 1),
@@ -826,6 +940,7 @@ def main() -> None:
             "comunas": len(out_comunas),
             "hexagons": len(hex_features),
             "metro": len(metro),
+            "metro_combinaciones": len(metro_comb),
             "salud": len(salud),
             "educacion": len(colegios),
             "supermercados": len(supermercados),
@@ -835,17 +950,19 @@ def main() -> None:
         },
         "file_sizes_bytes": sizes,
         "cead_periodo": cead_period,
+        "enusc_periodo": enusc_period,
         "precios_referencia": prices_raw["metadata"],
         "fuentes": {
             "limites_comunales": "caracena/chile-geojson (base BCN / IDE Chile)",
-            "seguridad": f"CEAD Subsecretaría de Prevención del Delito ({cead_period}) vía bastianolea/delincuencia_chile + proyecciones población INE",
+            "seguridad_enusc": f"INE — ENUSC {enusc_period} Estimación de Áreas Pequeñas (SAE), % hogares victimizados por delitos violentos",
+            "seguridad_cead": f"CEAD Subsecretaría de Prevención del Delito ({cead_period}) vía bastianolea/delincuencia_chile + proyecciones población INE",
             "salud": "DEIS / MINSAL — Establecimientos de Salud Vigentes (datos.gob.cl)",
             "educacion": "MINEDUC — Directorio Oficial de Establecimientos Educacionales 2026",
-            "transporte_y_servicios": "OpenStreetMap (Overpass API) — Metro, paraderos bus, supermercados, farmacias y parques",
+            "transporte_y_servicios": "OpenStreetMap (Overpass API) — Metro (con 17 combinaciones), paraderos bus, supermercados, farmacias y parques",
         },
         "formulas_scores": {
-            "score_seguridad": "Inverso de log(dmcs_tasa_100k) escalado robusto P5-P95 a [10, 95] por comuna",
-            "score_transporte": "65% exp(-metro_dist_m/1900) + 10% metro_1km/2 + 25% paraderos_500m/12",
+            "score_seguridad": "65% score_enusc (inverso lineal P5-P95 de enusc_vhdv_pct) + 35% score_gravedad_cead (inverso log1p P5-P95 de 10*homicidios_100k + lesiones_graves_100k), rango [12, 96]",
+            "score_transporte": "45% exp(-metro_dist_m/1800) + 25% exp(-metro_comb_dist_m/2400) + 10% (metro_1km + metro_comb_1km)/3 + 20% paraderos_500m/12",
             "score_educacion": "88% (1-exp(-colegios_1km/5.5)) + 12% diversidad_dependencias/3",
             "score_salud": "45% exp(-salud_dist_m/1400) + 25% (1-exp(-salud_1500m/4.5)) + 30% (1-exp(-urgencia_2km/2))",
             "score_servicios": "40% (1-exp(-super_1km/2)) + 25% (1-exp(-farma_1km/4)) + 35% (1-exp(-parques_1km/3.5))",
