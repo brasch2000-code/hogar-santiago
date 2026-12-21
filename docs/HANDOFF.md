@@ -1,0 +1,148 @@
+# HANDOFF — Hogar Santiago (Comparador Territorial Gran Santiago)
+
+Documento de traspaso autocontenido para continuar el desarrollo en una nueva conversación sin perder contexto.
+
+---
+
+## 1. Estado Actual del Proyecto
+**Todo el MVP local (Fases 0, 1, 2, 3 + Jardines Infantiles y Salas Cuna) está completo, validado, probado en navegador con 0 errores de consola y guardado en Git.**
+
+### Historial de commits en `d:\Hogar`
+* `2d8506f` — Fase 0 y Fase 1: estructura, pipeline de datos abiertos Gran Santiago y esquema PostGIS.
+* `a3a6bdc` — Corrección `score_seguridad` (65% ENUSC 2024 SAE + 35% gravedad CEAD 2025) y ponderación de las 17 combinaciones de Metro en modo micro.
+* `11625ca` — Fase 2: app web Next.js + MapLibre GL JS (Macro ↔ Micro por zoom, capas, sliders dinámicos, ranking en vivo y ficha detallada).
+* `cc63399` — Fase 3: Mis Propiedades (Pieza B), comparador lado a lado (hasta 3) con gráfico radar SVG, pros/contras automáticos y generador de informe PDF (`jspdf` + `jspdf-autotable`).
+* `92c5dd9` — Integración de **1.340 jardines infantiles y salas cuna** (`639` con sala cuna) en Educación (`65%` colegios + `35%` jardines/SC), capa rosa en el mapa, ficha, comparador, PDF y PostGIS.
+
+**Últimas verificaciones:**
+* `python pipeline/src/03_validate.py` → `VALIDACIÓN EXITOSA` (todos los checks en `[OK]`).
+* `npm run build` en `d:\Hogar\web` → `exit code 0`, 0 errores TypeScript.
+* QA visual en navegador (`http://localhost:3000`) → 0 errores de consola, `/data/pois_parvularia.geojson` HTTP `200`, Macro/Micro, combinaciones Metro, pines violetas, modal comparador, radar sin solapamiento y descarga PDF real (`informe-hogar-santiago-2026-12-21.pdf`).
+
+---
+
+## 2. Entorno y Cómo Levantar Todo
+* **SO / Shell:** Windows PowerShell 5.1 (no usar `&&`; encadenar con `;` y verificar `$LASTEXITCODE`).
+* **Runtimes instalados:** Node `v24.12.0`, `npm`, Python `3.14.2` (`numpy`, `pandas`, `scipy`, `requests`, `openpyxl`, `pyarrow` instalados), Git, Windows `tar.exe`.
+* **Plugins instalados en Antigravity:**
+  * **Supabase** (listo para Fase 4 — Postgres/PostGIS + Auth).
+  * **Google Maps Platform** (opcional para fases premium: tiempos de traslado en hora punta o reseñas Places).
+
+### Comandos principales
+```powershell
+# Re-ejecutar pipeline de datos (usa caché en pipeline/data/raw/)
+python d:\Hogar\pipeline\src\01_fetch_raw.py
+python d:\Hogar\pipeline\src\02_build_datasets.py
+python d:\Hogar\pipeline\src\03_validate.py
+
+# Levantar la app web (predev ejecuta automáticamente scripts/sync-data.mjs)
+Set-Location 'd:\Hogar\web'
+npm run dev -- -p 3000
+
+# Build de producción (sin server dev corriendo en paralelo)
+Set-Location 'd:\Hogar\web'
+npm run build
+```
+
+---
+
+## 3. Mapa de Archivos Clave
+```text
+d:\Hogar\
+├── docs\
+│   ├── ARQUITECTURA.md                  # Diseño, dimensiones, precios y roadmap
+│   └── HANDOFF.md                       # Este documento
+├── pipeline\
+│   ├── data\
+│   │   ├── reference_prices_santiago.json  # Pieza A editable (37 comunas, UF ref. $39.500, 2026-12)
+│   │   ├── raw\                         # Descargas cacheadas (ignoradas por Git)
+│   │   └── processed\                   # GeoJSON optimizados + metadata.json (rastreados en Git)
+│   ├── sql\
+│   │   └── 001_postgis_schema.sql       # Esquema Supabase/PostGIS idempotente listo para Fase 4
+│   └── src\
+│       ├── 01_fetch_raw.py              # Descarga BCN, DEIS, MINEDUC 2026, Parvularia WFS+2025, CEAD, INE, ENUSC, OSM
+│       ├── 02_build_datasets.py         # Grilla hexagonal (450 m), cKDTree, puntajes y exportación GeoJSON
+│       └── 03_validate.py               # Controles automáticos y tablas de control
+└── web\
+    ├── scripts\sync-data.mjs            # Copia processed/* -> public/data/ y worker MapLibre -> public/
+    └── src\
+        ├── app\{layout.tsx, globals.css, page.tsx}
+        ├── lib\
+        │   ├── types.ts                 # Tipos TS exactos (Comuna, Hexagon, POIs, UserProperty, CompareItem)
+        │   ├── scoring.ts               # Pesos normalizados, presets, evaluateZone, formatters CLP/UF
+        │   ├── properties.ts            # Pieza B (localStorage, nearest hex, geocodificación Nominatim, pros/contras)
+        │   └── pdfReport.ts             # Exportación PDF A4 con jsPDF + autoTable + radar Canvas
+        └── components\
+            ├── HogarExplorer.tsx        # Contenedor principal, estado global y sync con mapa/modal
+            ├── PreferencesPanel.tsx     # Arriendo/Compra, Depto/Casa, presupuesto, m², presets y 6 sliders
+            ├── RankingList.tsx          # Tabs Comunas (37) / Top Micro (40), filtros y botón Comparar
+            ├── PropertiesPanel.tsx      # CRUD Pieza B, buscador dirección, pick en mapa y 2 ejemplos
+            ├── SantiagoMap.tsx          # MapLibre GL v6 (CARTO Positron + fallback OSM), Macro↔Micro, pines, radios
+            ├── MapOverlays.tsx          # Controles Auto/Comunas/Micro, Calor, Capas y leyenda
+            ├── ZoneDetailDrawer.tsx     # Ficha completa con todos los valores reales de respaldo
+            ├── RadarChart.tsx           # Radar SVG de 6 ejes
+            └── ComparisonModal.tsx      # Comparador lado a lado (hasta 3) + Imprimir + Descargar PDF
+```
+
+---
+
+## 4. Resumen Exacto de Datos y Fórmulas Actuales
+
+### Conteos validados (`pipeline/data/processed/metadata.json`)
+* **37 comunas** del Gran Santiago (32 Provincia de Santiago + Puente Alto, San Bernardo, Padre Hurtado, Colina y Lampa).
+* **2.533 hexágonos urbanos** (`450 m` de radio; `hexagons_gran_santiago.geojson` = `3,19 MB`).
+* **127 estaciones de Metro** deduplicadas, con las **17 combinaciones** etiquetadas (`es_combinacion: true`, `lineas_comb`).
+* **839 establecimientos de salud** vigentes (DEIS / MINSAL, `datos.gob.cl`).
+* **2.705 colegios vigentes** (MINEDUC Directorio Oficial 2026).
+* **1.340 jardines infantiles y salas cuna** (**`639` con sala cuna**) — Geoportal IDE Chile WFS (MINEDUC / JUNJI / Integra) + Resumen Parvularia 2025.
+  * *Nota:* En el sector oriente (Vitacura, Las Condes, Providencia) aparecen menos jardines porque muchos jardines particulares funcionan fuera de SIGE/JUNJI/Integra.
+* **Servicios (OSM):** `508` supermercados, `1.224` farmacias, `1.787` parques con nombre + `12.147` paraderos Red indexados.
+* **Seguridad:** **ENUSC 2024 SAE (INE)** (`37/37` comunas) + **CEAD 2025** (12 meses completos) + proyecciones población **INE 2025**.
+
+### Fórmulas de sub-puntajes (0–100)
+* **`score_precio`:** Evaluado en el cliente según presupuesto máx. y superficie (`<=70%`: 100 pts; `70–100%`: 100→72; `100–130%`: 72→25; `130–165%`: 25→0). Precios micro = precio comunal Pieza A × `factor_micro_precio` (`[0.85, 1.20]`, media `1.00` por comuna).
+* **`score_seguridad`:** `65%` `score_enusc` (inverso lineal P5–P95 de `% hogares victimizados delitos violentos`) + `35%` `score_gravedad_cead` (inverso `log1p` P5–P95 de `10*homicidios_100k + lesiones_graves_100k`). Se expone también `dmcs_tasa_100k` solo como referencia (se infla por población flotante en comunas comerciales).
+* **`score_transporte` (micro):** `45%` `exp(-metro_dist_m/1800)` + `25%` `exp(-metro_comb_dist_m/2400)` + `10%` `(metro_1km + metro_comb_1km)/3` + `20%` `paraderos_500m/12`.
+* **`score_educacion` (micro):** **`65%` `score_colegios`** (`88%` densidad en 1 km + `12%` diversidad dependencias) + **`35%` `score_parvularia`** (`40%` `exp(-jardin_dist_m/900)` + `35%` jardines en 1 km + `25%` salas cuna en 1 km).
+* **`score_salud` (micro):** `45%` `exp(-salud_dist_m/1400)` + `25%` centros en 1,5 km + `30%` urgencias/hospitales en 2 km.
+* **`score_servicios` (micro):** `40%` supermercados 1 km + `25%` farmacias 1 km + `35%` parques 1 km.
+
+---
+
+## 5. Trampas Técnicas Ya Resueltas (NO repetir)
+1. **MapLibre GL v6 + Next.js 16 Turbopack:**
+   * Usar `import * as maplibregl from "maplibre-gl";` (no hay default export).
+   * Copiar `node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs` → `web/public/maplibre-gl-worker.mjs` (lo hace `scripts/sync-data.mjs`) y llamar `maplibregl.setWorkerUrl("/maplibre-gl-worker.mjs")` antes de `new maplibregl.Map(...)`.
+2. **CSVs chilenos:**
+   * DEIS y MINEDUC EE usan `;`, decimales con `,` y `utf-8-sig`.
+   * `mineduc_parvularia_2025.csv` usa `,` como separador.
+   * **JUNJI (`origen=2`) y Fundación Integra (`origen=3`) dejan `ESTADO_ESTAB_M` como `NaN` o `0`**, solo `origen=1` usa `1`.
+3. **Overpass API:** Exige header `User-Agent` personalizado (sin él responde `406`) y rotación entre espejos por `502`/`504`.
+4. **Caché CSS de Turbopack:** Si se agregan clases nuevas de Tailwind v4 y no se reflejan tras reiniciar `dev`, borrar `d:\Hogar\web\.next` y levantar `npm run dev`.
+5. **IDs de hexágonos y `localStorage`:** Al regenerar la grilla hexagonal el conteo puede variar ligeramente (desplazando `hex_id`). `HogarExplorer.tsx` y `PropertiesPanel.tsx` ya usan fallback `findNearestHexagon(lon, lat)` vía `resolveHexForProperty` para no perder propiedades guardadas.
+6. **RadarChart SVG / Canvas PDF:** `pointFor` / `ptFor` reciben `clamp = false` al posicionar etiquetas (`118%`), evitando que las etiquetas se peguen a los vértices cercanos a `100`.
+7. **Git local:** No hay `user.name`/`user.email` global; usar `git -c user.name="Hogar Dev" -c user.email="dev@local" commit ...` o configurar solo local si el usuario lo pide.
+
+---
+
+## 6. Próximas Tareas Priorizadas (para el nuevo chat)
+
+### A. Mejoras de calidad de datos (pedidas por el usuario)
+1. **Calidad de colegios (no solo cercanía):**
+   * Cruzar puntajes **SIMCE**, **PAES** y/o **Categoría de Desempeño** (Agencia de Calidad de la Educación / MINEDUC Datos Abiertos) por código **`RBD`** sobre `mineduc_ee.csv`.
+   * Opcional: complementar jardines infantiles particulares fuera de SIGE/JUNJI/Integra (especialmente sector oriente) con `amenity=kindergarten` / `childcare` de OpenStreetMap (deduplicados contra los 1.340 oficiales).
+2. **Sectorización micro de seguridad:**
+   * Investigar **cuadrantes STOP de Carabineros** o polígonos/reportes municipales de seguridad para diferenciar riesgo intra-comunal (manteniendo ENUSC 2024 + CEAD 2025 como ancla comunal y mostrando los datos crudos).
+3. **Mejores datos de precios:**
+   * Calibrar el `factor_micro_precio` actual usando capas públicas de **Áreas Homogéneas del SII** (avalúo fiscal relativo por micro-sector).
+   * Evaluar fuentes futuras para comercialización (CBR licenciado, alianzas con corredoras, crowdsourcing).
+
+### B. Fase 4 — Conectar Supabase + PostGIS y dejar listo para nube
+1. El usuario conecta/crea su proyecto gratuito en **Supabase** (plugin ya instalado).
+2. Aplicar `pipeline/sql/001_postgis_schema.sql` (crear extensión `postgis`, tablas e índices `GIST`).
+3. Crear `pipeline/src/04_load_supabase.py` para cargar `comunas`, `hexagons`, `zone_prices`, y `pois` (incluyendo `parvularia`).
+4. En `web/`, agregar cliente Supabase (`@supabase/supabase-js`) con fallback local: persistir `user_properties` y `saved_profiles` en la nube (y opcionalmente activar Supabase Auth y deploy gratuito en Vercel).
+
+### C. Pulidos menores opcionales detectados en QA
+* En viewport apilado (`< 1024px`), la barra inferior `Comparar (N)` puede rozar el borde izquierdo de la leyenda (`bottom-8 right-12`): si el usuario lo nota, ajustar `bottom-20` o compactar la leyenda en pantallas `< 1024px`.
+* Optimizar `pdfReport.ts` para que el informe quede siempre en 2 páginas exactas (actualmente genera 3 páginas si `autoTable` salta por unos milímetros).

@@ -1,36 +1,18 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Hogar Santiago — Aplicación Web
 
-## Getting Started
+Aplicación interactiva del comparador territorial del **Gran Santiago** (37 comunas y 2.533 micro-zonas hexagonales):
 
-First, run the development server:
+- **Next.js (App Router, TypeScript, Tailwind CSS)**
+- **MapLibre GL JS v6** (Macro Comunas ↔ Micro Hexágonos por zoom, capas de calor, 17 combinaciones de Metro, salud, colegios, jardines/salas cuna, servicios y radios 500 m / 1 km)
+- **Mis Propiedades (Pieza B)**, **Comparador lado a lado (hasta 3)** con gráfico radar SVG y **exportación directa a PDF** (`jspdf` + `jspdf-autotable`)
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+## Ejecución local
+
+```powershell
+# Sincroniza automáticamente ../pipeline/data/processed/* y el worker de MapLibre hacia public/
+npm run dev -- -p 3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Abrir **`http://localhost:3000`**.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Para generar los datos base o revisar el estado completo del proyecto, ver [HANDOFF.md](../docs/HANDOFF.md) y [ARQUITECTURA.md](../docs/ARQUITECTURA.md).
