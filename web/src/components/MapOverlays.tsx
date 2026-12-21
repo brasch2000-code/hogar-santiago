@@ -154,6 +154,24 @@ export function MapOverlays({
                 <span className="flex items-center gap-2">
                   <input
                     type="checkbox"
+                    checked={layers.parvularia}
+                    onChange={() => onToggleLayer("parvularia")}
+                    className="h-3.5 w-3.5 rounded border-slate-300 text-emerald-600"
+                  />
+                  <span className="flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-full bg-pink-600" />
+                    Jardines y Salas Cuna
+                  </span>
+                </span>
+                <span className="font-mono text-[10px] text-slate-400">
+                  {metadata.counts.jardines_infantiles} ({metadata.counts.salas_cuna} SC)
+                </span>
+              </label>
+
+              <label className="flex cursor-pointer items-center justify-between gap-2">
+                <span className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
                     checked={layers.servicios}
                     onChange={() => onToggleLayer("servicios")}
                     className="h-3.5 w-3.5 rounded border-slate-300 text-emerald-600"

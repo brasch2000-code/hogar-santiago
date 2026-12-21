@@ -373,7 +373,7 @@ export function ComparisonModal({
                 </tr>
                 <tr>
                   <td className="bg-slate-50 px-3 py-2 font-semibold text-slate-700">
-                    Educación (MINEDUC 2026)
+                    Educación (Colegios + Jardines)
                   </td>
                   {items.map(({ item }) => {
                     if (item.kind === "comuna") {
@@ -382,8 +382,13 @@ export function ComparisonModal({
                           <div className="font-mono font-bold text-slate-900">
                             {item.props.score_educacion.toFixed(1)} / 100
                           </div>
+                          <div className="text-[10px] text-slate-500">
+                            Col: {item.props.score_colegios.toFixed(0)} · Jard/SC:{" "}
+                            {item.props.score_parvularia.toFixed(0)}
+                          </div>
                           <div className="text-[10.5px] text-slate-600">
-                            {item.props.colegios_total} colegios en comuna
+                            {item.props.colegios_total} colegios · {item.props.jardines_total} jardines (
+                            {item.props.salas_cuna_total} SC)
                           </div>
                         </td>
                       );
@@ -394,9 +399,16 @@ export function ComparisonModal({
                         <div className="font-mono font-bold text-slate-900">
                           {h.score_educacion.toFixed(1)} / 100
                         </div>
+                        <div className="text-[10px] text-slate-500">
+                          Col: {h.score_colegios.toFixed(0)} · Jard/SC: {h.score_parvularia.toFixed(0)}
+                        </div>
                         <div className="text-[10.5px] text-slate-600">
-                          {h.colegios_1km} en 1 km ({h.colegios_pagados_1km} pag /{" "}
+                          {h.colegios_1km} col. en 1 km ({h.colegios_pagados_1km} pag /{" "}
                           {h.colegios_subv_1km} subv / {h.colegios_mun_1km} mun)
+                        </div>
+                        <div className="text-[10.5px] text-pink-800">
+                          {h.jardines_1km} jardines ({h.salas_cuna_1km} SC) · {h.jardin_cercano} (
+                          {formatMeters(h.jardin_dist_m)})
                         </div>
                       </td>
                     );

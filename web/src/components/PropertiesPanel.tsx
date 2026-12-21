@@ -394,7 +394,9 @@ export function PropertiesPanel({
         <div className="space-y-2">
           {properties.map((prop) => {
             const ev = propertyEvalMap.get(prop.id);
-            const hex = hexagons.features.find((f) => f.properties.hex_id === prop.hexId)?.properties;
+            const hex =
+              hexagons.features.find((f) => f.properties.hex_id === prop.hexId)?.properties ??
+              findNearestHexagon(prop.lon, prop.lat, hexagons)?.hex;
             const isSelected = selected?.kind === "property" && selected.id === prop.id;
             const cKey = `property:${prop.id}`;
             const inCompare = compareKeys.has(cKey);

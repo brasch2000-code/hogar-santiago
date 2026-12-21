@@ -420,21 +420,45 @@ export function ZoneDetailDrawer({
               <div className="mb-1.5 flex items-center justify-between">
                 <h3 className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
                   <GraduationCap className="h-4 w-4 text-indigo-600" />
-                  Educación (MINEDUC 2026)
+                  Educación (Colegios + Jardines)
                 </h3>
                 <span className="font-mono text-xs font-bold text-slate-800">
                   {p.score_educacion.toFixed(1)}/100
                 </span>
               </div>
+              <div className="mb-1.5 flex flex-wrap gap-1.5 text-[10px] font-medium text-slate-600">
+                <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-indigo-800">
+                  Colegios (65%): <strong>{p.score_colegios.toFixed(0)}</strong>
+                </span>
+                <span className="rounded bg-pink-50 px-1.5 py-0.5 text-pink-800">
+                  Jardines/SC (35%): <strong>{p.score_parvularia.toFixed(0)}</strong>
+                </span>
+              </div>
               {isMicro && hexProps ? (
-                <div className="text-xs text-slate-600">
-                  <strong>{hexProps.colegios_1km}</strong> colegios en 1 km ·{" "}
-                  {hexProps.colegios_pagados_1km} pag. / {hexProps.colegios_subv_1km} subv. /{" "}
-                  {hexProps.colegios_mun_1km} mun.-SLEP
+                <div className="space-y-1 text-xs text-slate-600">
+                  <div>
+                    <strong>{hexProps.colegios_1km}</strong> colegios en 1 km ·{" "}
+                    {hexProps.colegios_pagados_1km} pag. / {hexProps.colegios_subv_1km} subv. /{" "}
+                    {hexProps.colegios_mun_1km} mun.-SLEP
+                  </div>
+                  <div>
+                    <strong>{hexProps.jardines_1km}</strong> jardines en 1 km (
+                    <strong>{hexProps.salas_cuna_1km}</strong> con sala cuna)
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Más cercano: <strong className="text-slate-700">{hexProps.jardin_cercano}</strong> (
+                    {formatMeters(hexProps.jardin_dist_m)})
+                  </div>
                 </div>
               ) : selected.kind === "comuna" ? (
-                <div className="text-xs text-slate-600">
-                  <strong>{selected.props.colegios_total}</strong> colegios activos en la comuna
+                <div className="space-y-0.5 text-xs text-slate-600">
+                  <div>
+                    <strong>{selected.props.colegios_total}</strong> colegios activos en la comuna
+                  </div>
+                  <div>
+                    <strong>{selected.props.jardines_total}</strong> jardines infantiles (
+                    <strong>{selected.props.salas_cuna_total}</strong> con sala cuna)
+                  </div>
                 </div>
               ) : null}
             </div>

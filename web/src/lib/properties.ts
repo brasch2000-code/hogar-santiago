@@ -233,11 +233,11 @@ export function buildProsAndCons(
     if (env.score_educacion >= 70) {
       pros.push(
         isMicroOrProp && hex
-          ? `${hex.colegios_1km} colegios en 1 km (${env.score_educacion.toFixed(0)}/100).`
-          : `Amplia oferta escolar comunal (${env.score_educacion.toFixed(0)}/100).`
+          ? `${hex.colegios_1km} colegios y ${hex.jardines_1km} jardines/SC (${hex.salas_cuna_1km} con sala cuna) en 1 km.`
+          : `Amplia oferta escolar y parvularia comunal (${env.score_educacion.toFixed(0)}/100).`
       );
     } else if (env.score_educacion < 40) {
-      contras.push(`Baja oferta escolar inmediata (${env.score_educacion.toFixed(0)}/100).`);
+      contras.push(`Baja oferta escolar y de jardines infantiles cercanos (${env.score_educacion.toFixed(0)}/100).`);
     }
   }
 

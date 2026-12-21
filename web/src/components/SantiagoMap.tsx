@@ -194,6 +194,11 @@ export function SantiagoMap({
       data: ds.educacion as unknown as GeoJSON.FeatureCollection,
     });
 
+    map.addSource("pois-parvularia", {
+      type: "geojson",
+      data: ds.parvularia as unknown as GeoJSON.FeatureCollection,
+    });
+
     map.addSource("pois-servicios", {
       type: "geojson",
       data: ds.servicios as unknown as GeoJSON.FeatureCollection,
@@ -371,6 +376,31 @@ export function SantiagoMap({
         "circle-stroke-color": "#ffffff",
         "circle-stroke-width": 0.8,
         "circle-opacity": 0.82,
+      },
+    });
+
+    // POIs: Jardines Infantiles y Salas Cuna (Parvularia)
+    map.addLayer({
+      id: "pois-parvularia-circle",
+      type: "circle",
+      source: "pois-parvularia",
+      layout: { visibility: "none" },
+      paint: {
+        "circle-radius": [
+          "case",
+          ["boolean", ["get", "tiene_sala_cuna"], false],
+          4.4,
+          3.4,
+        ],
+        "circle-color": [
+          "case",
+          ["boolean", ["get", "tiene_sala_cuna"], false],
+          "#db2777",
+          "#f472b6",
+        ],
+        "circle-stroke-color": "#ffffff",
+        "circle-stroke-width": 0.9,
+        "circle-opacity": 0.9,
       },
     });
 
@@ -692,6 +722,13 @@ export function SantiagoMap({
         (p) => [String(p.nombre), `Colegio · ${String(p.subcategoria || "")}`],
       ],
       [
+        "pois-parvularia-circle",
+        (p) => [
+          String(p.nombre),
+          `${p.tiene_sala_cuna && p.tiene_jardin ? "Sala Cuna + Jardín" : p.tiene_sala_cuna ? "Sala Cuna" : "Jardín Infantil"} · ${String(p.subcategoria || "")}`,
+        ],
+      ],
+      [
         "pois-servicios-circle",
         (p) => [String(p.nombre), String(p.categoria || "Servicio")],
       ],
@@ -860,6 +897,7 @@ export function SantiagoMap({
     map.setLayoutProperty("pois-metro-comb-label", "visibility", metroVis);
     map.setLayoutProperty("pois-salud-circle", "visibility", layers.salud ? "visible" : "none");
     map.setLayoutProperty("pois-educacion-circle", "visibility", layers.educacion ? "visible" : "none");
+    map.setLayoutProperty("pois-parvularia-circle", "visibility", layers.parvularia ? "visible" : "none");
     map.setLayoutProperty("pois-servicios-circle", "visibility", layers.servicios ? "visible" : "none");
   }, [mapReady, layers]);
 

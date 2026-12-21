@@ -503,6 +503,117 @@ def load_mineduc(match_comuna) -> list[dict]:
     return out
 
 
+PARV_ORIGEN_MAP = {
+    1: "MINEDUC / Particular",
+    2: "JUNJI",
+    3: "Fundación Integra",
+}
+
+
+def load_parvularia(match_comuna) -> list[dict]:
+    wfs_path = RAW_DIR / "mineduc_parvularia_rm.geojson"
+    data = json.loads(wfs_path.read_text(encoding="utf-8"))
+
+    # Optional 2025 enrollment & status override by (ORIGEN, ID_ESTAB)
+    csv_2025_path = RAW_DIR / "mineduc_parvularia_2025.csv"
+    status_2025: dict[tuple[int, int], dict] = {}
+    if csv_2025_path.exists():
+        df25 = pd.read_csv(csv_2025_path, sep=",", encoding="utf-8-sig", low_memory=False)
+        df25 = df25[df25["COD_REG_ESTAB"].astype(str) == "13"].copy()
+        sc_cols = [c for c in ["SC_MEN_SI", "SC_MEN_H", "SC_MEN_M", "SC_MAY_SI", "SC_MAY_H", "SC_MAY_M"] if c in df25.columns]
+        med_cols = [c for c in ["MED_MEN_SI", "MED_MEN_H", "MED_MEN_M", "MED_MAY_SI", "MED_MAY_H", "MED_MAY_M"] if c in df25.columns]
+        for _, r in df25.iterrows():
+            if pd.isna(r.get("ORIGEN")) or pd.isna(r.get("ID_ESTAB")):
+                continue
+            key = (int(r["ORIGEN"]), int(r["ID_ESTAB"]))
+            sc_sum = sum(float(r[c]) for c in sc_cols if pd.notna(r.get(c)))
+            med_sum = sum(float(r[c]) for c in med_cols if pd.notna(r.get(c)))
+            estado_val = int(r["ESTADO_ESTAB_M"]) if pd.notna(r.get("ESTADO_ESTAB_M")) else -1
+            mat_val = int(r["N_TOTAL"]) if pd.notna(r.get("N_TOTAL")) else 0
+            status_2025[key] = {
+                "estado": estado_val,
+                "tiene_sala_cuna": sc_sum > 0,
+                "tiene_jardin": med_sum > 0,
+                "matricula": mat_val,
+            }
+        print(f"MINEDUC Parvularia 2025 CSV indexado (RM): {len(status_2025)} establecimientos")
+
+    raw_items: list[dict] = []
+    for f in data.get("features", []):
+        geom = f.get("geometry") or {}
+        coords = geom.get("coordinates")
+        if geom.get("type") != "Point" or not isinstance(coords, list) or len(coords) < 2:
+            continue
+        lon, lat = float(coords[0]), float(coords[1])
+        if not (BBOX_LAT[0] <= lat <= BBOX_LAT[1] and BBOX_LON[0] <= lon <= BBOX_LON[1]):
+            continue
+        cod = match_comuna(lon, lat)
+        if cod is None:
+            continue
+        props = f.get("properties") or {}
+        origen = int(props.get("origen") or 0)
+        id_estab = int(props.get("id_estab") or 0)
+        key = (origen, id_estab)
+
+        if key in status_2025:
+            st = status_2025[key]
+            estado = st["estado"]
+            tiene_sc = st["tiene_sala_cuna"]
+            tiene_jardin = st["tiene_jardin"]
+            matricula = st["matricula"]
+        else:
+            estado = int(props.get("estado_est") or 0)
+            sc_sum = sum(float(props.get(k) or 0) for k in ("sc_men_si", "sc_men_h", "sc_men_m", "sc_may_h", "sc_may_m"))
+            med_sum = sum(float(props.get(k) or 0) for k in ("med_men_si", "med_men_h", "med_men_m", "med_may_si", "med_may_h", "med_may_m"))
+            tiene_sc = sc_sum > 0
+            tiene_jardin = med_sum > 0
+            matricula = int(props.get("n_total") or 0)
+
+        # MINEDUC (origen=1) marks active as estado==1; JUNJI/Integra (origen=2,3) leave estado NaN/0
+        if origen == 1:
+            if estado != 1:
+                continue
+        else:
+            if estado in (2, 3, 4):
+                continue
+        # Only actual salas cuna / jardines infantiles (exclude schools offering only NT1/NT2)
+        if not (tiene_sc or tiene_jardin):
+            continue
+
+        nombre = str(props.get("nom_estab") or "Jardín Infantil").strip().title()
+        raw_items.append({
+            "id": f"prv_{origen}_{id_estab}",
+            "nombre": nombre,
+            "norm": norm_text(nombre),
+            "categoria": "parvularia",
+            "subcategoria": PARV_ORIGEN_MAP.get(origen, "Otro"),
+            "tiene_sala_cuna": bool(tiene_sc),
+            "tiene_jardin": bool(tiene_jardin),
+            "matricula": matricula,
+            "lat": round(lat, 5),
+            "lon": round(lon, 5),
+            "cod_comuna": cod,
+        })
+
+    # Deduplicate overlapping points within 30m with same normalized name
+    if not raw_items:
+        return []
+    xs, ys = to_xy([r["lat"] for r in raw_items], [r["lon"] for r in raw_items])
+    pts = np.column_stack([xs, ys])
+    tree = cKDTree(pts)
+    keep = np.ones(len(raw_items), dtype=bool)
+    for i in range(len(raw_items)):
+        if not keep[i]:
+            continue
+        for j in tree.query_ball_point(pts[i], 30.0):
+            if j > i and raw_items[i]["norm"] == raw_items[j]["norm"]:
+                keep[j] = False
+    kept = [r for r, k in zip(raw_items, keep) if k]
+    sc_cnt = sum(1 for r in kept if r["tiene_sala_cuna"])
+    print(f"Jardines y Salas Cuna vigentes Gran Santiago: {len(kept)} ({sc_cnt} con Sala Cuna, desde {len(raw_items)})")
+    return kept
+
+
 def load_osm_servicios(filename: str, categoria: str, match_comuna, dedupe_m: float = 40.0) -> list[dict]:
     data = json.loads((RAW_DIR / filename).read_text(encoding="utf-8"))
     raw = []
@@ -627,6 +738,8 @@ def main() -> None:
     metro_comb = [m for m in metro if m["es_combinacion"]]
     salud = load_deis_salud(match_comuna)
     colegios = load_mineduc(match_comuna)
+    parvularia = load_parvularia(match_comuna)
+    salas_cuna = [p for p in parvularia if p["tiene_sala_cuna"]]
     supermercados = load_osm_servicios("osm_supermarkets.json", "supermercado", match_comuna)
     farmacias = load_osm_servicios("osm_pharmacies.json", "farmacia", match_comuna)
     parques = load_osm_servicios("osm_parks.json", "parque", match_comuna, dedupe_m=80.0)
@@ -642,6 +755,8 @@ def main() -> None:
     t_col_pag, _ = build_tree([c for c in colegios if c["depe_code"] == 3])
     t_col_sub, _ = build_tree([c for c in colegios if c["depe_code"] == 2])
     t_col_mun, _ = build_tree([c for c in colegios if c["depe_code"] in (1, 5)])
+    t_jardines, _ = build_tree(parvularia)
+    t_salas_cuna, _ = build_tree(salas_cuna)
     t_super, _ = build_tree(supermercados)
     t_farma, _ = build_tree(farmacias)
     t_parque, _ = build_tree(parques)
@@ -652,6 +767,7 @@ def main() -> None:
         np.column_stack(to_xy([p["lat"] for p in metro], [p["lon"] for p in metro])),
         np.column_stack(to_xy([p["lat"] for p in salud], [p["lon"] for p in salud])),
         np.column_stack(to_xy([p["lat"] for p in colegios], [p["lon"] for p in colegios])),
+        np.column_stack(to_xy([p["lat"] for p in parvularia], [p["lon"] for p in parvularia])),
         np.column_stack(to_xy([p["lat"] for p in supermercados], [p["lon"] for p in supermercados])),
         np.column_stack(to_xy([p["lat"] for p in farmacias], [p["lon"] for p in farmacias])),
         np.column_stack(to_xy([p["lat"] for p in parques], [p["lon"] for p in parques])),
@@ -670,6 +786,7 @@ def main() -> None:
     metro_dists, metro_idxs = t_metro.query(hex_xy, k=1)
     comb_dists, comb_idxs = t_metro_comb.query(hex_xy, k=1)
     salud_dists, salud_idxs = t_salud.query(hex_xy, k=1)
+    jardin_dists, jardin_idxs = t_jardines.query(hex_xy, k=1)
 
     metro_1k = t_metro.query_ball_point(hex_xy, r=1000.0, return_length=True)
     comb_1k = t_metro_comb.query_ball_point(hex_xy, r=1000.0, return_length=True)
@@ -678,6 +795,8 @@ def main() -> None:
     col_pag_1k = t_col_pag.query_ball_point(hex_xy, r=1000.0, return_length=True)
     col_sub_1k = t_col_sub.query_ball_point(hex_xy, r=1000.0, return_length=True)
     col_mun_1k = t_col_mun.query_ball_point(hex_xy, r=1000.0, return_length=True)
+    jard_1k = t_jardines.query_ball_point(hex_xy, r=1000.0, return_length=True)
+    sc_1k = t_salas_cuna.query_ball_point(hex_xy, r=1000.0, return_length=True)
     salud_1500 = t_salud.query_ball_point(hex_xy, r=1500.0, return_length=True)
     urg_2k = t_urg.query_ball_point(hex_xy, r=2000.0, return_length=True)
     sup_1k = t_super.query_ball_point(hex_xy, r=1000.0, return_length=True)
@@ -716,7 +835,17 @@ def main() -> None:
 
         depe_div = sum(1 for x in (cp_1k, cs_1k, cm_1k) if x > 0)
         s_edu_base = 100.0 * (1.0 - math.exp(-c_1k / 5.5))
-        score_educacion = round(min(100.0, 0.88 * s_edu_base + 12.0 * (depe_div / 3.0)), 1)
+        score_colegios = round(min(100.0, 0.88 * s_edu_base + 12.0 * (depe_div / 3.0)), 1)
+
+        j_dist = float(jardin_dists[i])
+        j_1k = int(jard_1k[i])
+        sc_1k_i = int(sc_1k[i])
+        s_j_dist = 100.0 * math.exp(-j_dist / 900.0)
+        s_j_cnt = 100.0 * (1.0 - math.exp(-j_1k / 4.0))
+        s_sc_cnt = 100.0 * (1.0 - math.exp(-sc_1k_i / 2.0))
+        score_parvularia = round(min(100.0, 0.40 * s_j_dist + 0.35 * s_j_cnt + 0.25 * s_sc_cnt), 1)
+
+        score_educacion = round(0.65 * score_colegios + 0.35 * score_parvularia, 1)
 
         s_salud_dist = 100.0 * math.exp(-s_dist / 1400.0)
         s_salud_cnt = 100.0 * (1.0 - math.exp(-s_1500 / 4.5))
@@ -754,6 +883,10 @@ def main() -> None:
             "colegios_pagados_1km": cp_1k,
             "colegios_subv_1km": cs_1k,
             "colegios_mun_1km": cm_1k,
+            "jardin_dist_m": int(round(j_dist)),
+            "jardin_cercano": parvularia[int(jardin_idxs[i])]["nombre"],
+            "jardines_1km": j_1k,
+            "salas_cuna_1km": sc_1k_i,
             "salud_dist_m": int(round(s_dist)),
             "salud_cercano": salud[int(salud_idxs[i])]["nombre"],
             "salud_1500m": s_1500,
@@ -762,6 +895,8 @@ def main() -> None:
             "farmacias_1km": fm_1k,
             "parques_1km": pk_1k,
             "score_transporte": score_transporte,
+            "score_colegios": score_colegios,
+            "score_parvularia": score_parvularia,
             "score_educacion": score_educacion,
             "score_salud": score_salud,
             "score_servicios": score_servicios,
@@ -811,6 +946,10 @@ def main() -> None:
             "colegios_pagados_1km": row["colegios_pagados_1km"],
             "colegios_subv_1km": row["colegios_subv_1km"],
             "colegios_mun_1km": row["colegios_mun_1km"],
+            "jardin_dist_m": row["jardin_dist_m"],
+            "jardin_cercano": row["jardin_cercano"],
+            "jardines_1km": row["jardines_1km"],
+            "salas_cuna_1km": row["salas_cuna_1km"],
             "salud_dist_m": row["salud_dist_m"],
             "salud_cercano": row["salud_cercano"],
             "salud_1500m": row["salud_1500m"],
@@ -819,6 +958,8 @@ def main() -> None:
             "farmacias_1km": row["farmacias_1km"],
             "parques_1km": row["parques_1km"],
             "score_transporte": row["score_transporte"],
+            "score_colegios": row["score_colegios"],
+            "score_parvularia": row["score_parvularia"],
             "score_educacion": row["score_educacion"],
             "score_salud": row["score_salud"],
             "score_servicios": row["score_servicios"],
@@ -852,6 +993,8 @@ def main() -> None:
     cnt_metro = count_by_comuna(metro)
     cnt_salud = count_by_comuna(salud)
     cnt_col = count_by_comuna(colegios)
+    cnt_jard = count_by_comuna(parvularia)
+    cnt_sc = count_by_comuna(salas_cuna)
     cnt_sup = count_by_comuna(supermercados)
     cnt_far = count_by_comuna(farmacias)
     cnt_pk = count_by_comuna(parques)
@@ -885,12 +1028,16 @@ def main() -> None:
             "score_gravedad_cead": sec["score_gravedad_cead"],
             "score_seguridad": sec["score_seguridad"],
             "score_transporte": round(float(grp["score_transporte"].mean()), 1),
+            "score_colegios": round(float(grp["score_colegios"].mean()), 1),
+            "score_parvularia": round(float(grp["score_parvularia"].mean()), 1),
             "score_educacion": round(float(grp["score_educacion"].mean()), 1),
             "score_salud": round(float(grp["score_salud"].mean()), 1),
             "score_servicios": round(float(grp["score_servicios"].mean()), 1),
             "metro_dist_mediana_m": int(round(float(grp["metro_dist_m"].median()))),
             "estaciones_metro_total": cnt_metro.get(cod, 0),
             "colegios_total": cnt_col.get(cod, 0),
+            "jardines_total": cnt_jard.get(cod, 0),
+            "salas_cuna_total": cnt_sc.get(cod, 0),
             "salud_total": cnt_salud.get(cod, 0),
             "supermercados_total": cnt_sup.get(cod, 0),
             "farmacias_total": cnt_far.get(cod, 0),
@@ -927,6 +1074,7 @@ def main() -> None:
         "pois_metro.geojson": write_json("pois_metro.geojson", to_feature_collection(metro)),
         "pois_salud.geojson": write_json("pois_salud.geojson", to_feature_collection(salud)),
         "pois_educacion.geojson": write_json("pois_educacion.geojson", to_feature_collection(colegios)),
+        "pois_parvularia.geojson": write_json("pois_parvularia.geojson", to_feature_collection(parvularia)),
         "pois_servicios.geojson": write_json(
             "pois_servicios.geojson", to_feature_collection(supermercados + farmacias + parques)
         ),
@@ -943,6 +1091,8 @@ def main() -> None:
             "metro_combinaciones": len(metro_comb),
             "salud": len(salud),
             "educacion": len(colegios),
+            "jardines_infantiles": len(parvularia),
+            "salas_cuna": len(salas_cuna),
             "supermercados": len(supermercados),
             "farmacias": len(farmacias),
             "parques": len(parques),
@@ -958,12 +1108,13 @@ def main() -> None:
             "seguridad_cead": f"CEAD Subsecretaría de Prevención del Delito ({cead_period}) vía bastianolea/delincuencia_chile + proyecciones población INE",
             "salud": "DEIS / MINSAL — Establecimientos de Salud Vigentes (datos.gob.cl)",
             "educacion": "MINEDUC — Directorio Oficial de Establecimientos Educacionales 2026",
+            "parvularia": "Geoportal IDE Chile (MINEDUC / JUNJI / Fundación Integra) + Resumen Educación Parvularia 2025",
             "transporte_y_servicios": "OpenStreetMap (Overpass API) — Metro (con 17 combinaciones), paraderos bus, supermercados, farmacias y parques",
         },
         "formulas_scores": {
             "score_seguridad": "65% score_enusc (inverso lineal P5-P95 de enusc_vhdv_pct) + 35% score_gravedad_cead (inverso log1p P5-P95 de 10*homicidios_100k + lesiones_graves_100k), rango [12, 96]",
             "score_transporte": "45% exp(-metro_dist_m/1800) + 25% exp(-metro_comb_dist_m/2400) + 10% (metro_1km + metro_comb_1km)/3 + 20% paraderos_500m/12",
-            "score_educacion": "88% (1-exp(-colegios_1km/5.5)) + 12% diversidad_dependencias/3",
+            "score_educacion": "65% score_colegios (88% densidad 1km + 12% diversidad) + 35% score_parvularia (40% dist jardín + 35% jardines 1km + 25% salas cuna 1km)",
             "score_salud": "45% exp(-salud_dist_m/1400) + 25% (1-exp(-salud_1500m/4.5)) + 30% (1-exp(-urgencia_2km/2))",
             "score_servicios": "40% (1-exp(-super_1km/2)) + 25% (1-exp(-farma_1km/4)) + 35% (1-exp(-parques_1km/3.5))",
             "factor_micro_precio": "Proxy de accesibilidad local normalizado a media 1.00 por comuna, acotado [0.85, 1.20]",

@@ -43,12 +43,16 @@ export interface ComunaProps {
   score_gravedad_cead: number;
   score_seguridad: number;
   score_transporte: number;
+  score_colegios: number;
+  score_parvularia: number;
   score_educacion: number;
   score_salud: number;
   score_servicios: number;
   metro_dist_mediana_m: number;
   estaciones_metro_total: number;
   colegios_total: number;
+  jardines_total: number;
+  salas_cuna_total: number;
   salud_total: number;
   supermercados_total: number;
   farmacias_total: number;
@@ -79,6 +83,10 @@ export interface HexagonProps {
   colegios_pagados_1km: number;
   colegios_subv_1km: number;
   colegios_mun_1km: number;
+  jardin_dist_m: number;
+  jardin_cercano: string;
+  jardines_1km: number;
+  salas_cuna_1km: number;
   salud_dist_m: number;
   salud_cercano: string;
   salud_1500m: number;
@@ -87,6 +95,8 @@ export interface HexagonProps {
   farmacias_1km: number;
   parques_1km: number;
   score_transporte: number;
+  score_colegios: number;
+  score_parvularia: number;
   score_educacion: number;
   score_salud: number;
   score_servicios: number;
@@ -149,6 +159,17 @@ export interface EducacionPoiProps {
   cod_comuna: number;
 }
 
+export interface ParvulariaPoiProps {
+  id: string;
+  nombre: string;
+  categoria: "parvularia";
+  subcategoria: string;
+  tiene_sala_cuna: boolean;
+  tiene_jardin: boolean;
+  matricula: number;
+  cod_comuna: number;
+}
+
 export interface ServicioPoiProps {
   id: string;
   nombre: string;
@@ -168,6 +189,8 @@ export interface DatasetMetadata {
     metro_combinaciones: number;
     salud: number;
     educacion: number;
+    jardines_infantiles: number;
+    salas_cuna: number;
     supermercados: number;
     farmacias: number;
     parques: number;
@@ -196,6 +219,7 @@ export interface LayerVisibility {
   metro: boolean;
   salud: boolean;
   educacion: boolean;
+  parvularia: boolean;
   servicios: boolean;
   radios: boolean;
 }
@@ -265,6 +289,7 @@ export interface LoadedDatasets {
   metro: GeoJSONCollection<MetroPoiProps>;
   salud: GeoJSONCollection<SaludPoiProps>;
   educacion: GeoJSONCollection<EducacionPoiProps>;
+  parvularia: GeoJSONCollection<ParvulariaPoiProps>;
   servicios: GeoJSONCollection<ServicioPoiProps>;
   metadata: DatasetMetadata;
 }

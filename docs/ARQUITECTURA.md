@@ -26,7 +26,7 @@ Cada dimensión produce un sub-puntaje normalizado entre `0` y `100` (donde `100
 | `precio` | Asequibilidad relativa frente al presupuesto máximo y m² deseados (arriendo CLP o compra UF, casa/depto) | Pieza A (`reference_prices_santiago.json` + ajuste micro) | Comuna + Micro |
 | `seguridad` | Índice compuesto: **65% ENUSC 2024 SAE** (% hogares residentes victimizados por delitos violentos, corrige cifra negra y población flotante) + **35% gravedad CEAD 2025** (homicidios + lesiones graves por 100k hab.). Se exponen todos los valores crudos y tasa DMCS | INE (ENUSC 2024 SAE) + CEAD (2025) | Comuna |
 | `transporte` | **45%** distancia al Metro más cercano + **25%** distancia a una de las **17 estaciones de combinación** + **10%** densidad de estaciones en 1 km (doble peso a combinación) + **20%** paraderos de bus Red en 500 m | OpenStreetMap (Overpass API) | Micro |
-| `educacion` | Cantidad y diversidad de establecimientos educacionales en radio de 1 km (municipal/SLEP, subv., pagado) | MINEDUC Datos Abiertos (fallback OSM si falla extracción) | Micro |
+| `educacion` | **65% colegios** (cantidad y diversidad municipal/SLEP, subv., pagado en 1 km) + **35% jardines infantiles y salas cuna** (distancia al más cercano, jardines y salas cuna en 1 km) | MINEDUC 2026 + Geoportal IDE Chile (MINEDUC / JUNJI / Integra) + Resumen Parvularia 2025 | Micro |
 | `salud` | Distancia al centro de salud más cercano, densidad en 1,5 km y cercanía a urgencias/hospitales/clínicas en 2 km | DEIS / MINSAL (`datos.gob.cl`) | Micro |
 | `servicios` | Acceso en radio de 1 km a supermercados, farmacias y parques con nombre | OpenStreetMap (Overpass API) | Micro |
 

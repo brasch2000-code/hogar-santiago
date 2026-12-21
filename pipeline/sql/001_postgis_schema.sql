@@ -27,6 +27,8 @@ create table if not exists public.comunas (
   score_seguridad numeric(5, 2),
   -- Sub-puntajes agregados (0-100)
   score_transporte numeric(5, 2),
+  score_colegios numeric(5, 2),
+  score_parvularia numeric(5, 2),
   score_educacion numeric(5, 2),
   score_salud numeric(5, 2),
   score_servicios numeric(5, 2),
@@ -34,6 +36,8 @@ create table if not exists public.comunas (
   metro_dist_mediana_m integer,
   estaciones_metro_total integer default 0,
   colegios_total integer default 0,
+  jardines_total integer default 0,
+  salas_cuna_total integer default 0,
   salud_total integer default 0,
   supermercados_total integer default 0,
   farmacias_total integer default 0,
@@ -63,6 +67,10 @@ create table if not exists public.hexagons (
   colegios_pagados_1km integer default 0,
   colegios_subv_1km integer default 0,
   colegios_mun_1km integer default 0,
+  jardin_dist_m integer,
+  jardin_cercano text,
+  jardines_1km integer default 0,
+  salas_cuna_1km integer default 0,
   salud_dist_m integer,
   salud_cercano text,
   salud_1500m integer default 0,
@@ -77,6 +85,8 @@ create table if not exists public.hexagons (
   dmcs_tasa_100k numeric(10, 2),
   -- Sub-puntajes (0-100)
   score_transporte numeric(5, 2) not null,
+  score_colegios numeric(5, 2) not null,
+  score_parvularia numeric(5, 2) not null,
   score_educacion numeric(5, 2) not null,
   score_salud numeric(5, 2) not null,
   score_servicios numeric(5, 2) not null,
@@ -121,7 +131,7 @@ create table if not exists public.pois (
   cod_comuna integer references public.comunas(cod_comuna) on delete set null,
   categoria text not null check (categoria in (
     'metro', 'hospital_clinica', 'urgencia_sapu_sar', 'cesfam_consultorio',
-    'colegio', 'supermercado', 'farmacia', 'parque'
+    'colegio', 'parvularia', 'supermercado', 'farmacia', 'parque'
   )),
   subcategoria text,                         -- ej. dependencia escolar o líneas de metro
   nombre text not null,

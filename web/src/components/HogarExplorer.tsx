@@ -15,6 +15,7 @@ import {
 import { DEFAULT_PREFERENCES, evaluateZone } from "@/lib/scoring";
 import {
   evaluateUserProperty,
+  findNearestHexagon,
   getCompareItemTitle,
   loadStoredProperties,
   saveStoredProperties,
@@ -63,6 +64,7 @@ export function HogarExplorer() {
     metro: true,
     salud: false,
     educacion: false,
+    parvularia: false,
     servicios: false,
     radios: true,
   });
@@ -89,12 +91,13 @@ export function HogarExplorer() {
       fetchJson<LoadedDatasets["metro"]>("/data/pois_metro.geojson"),
       fetchJson<LoadedDatasets["salud"]>("/data/pois_salud.geojson"),
       fetchJson<LoadedDatasets["educacion"]>("/data/pois_educacion.geojson"),
+      fetchJson<LoadedDatasets["parvularia"]>("/data/pois_parvularia.geojson"),
       fetchJson<LoadedDatasets["servicios"]>("/data/pois_servicios.geojson"),
       fetchJson<LoadedDatasets["metadata"]>("/data/metadata.json"),
     ])
-      .then(([comunas, hexagons, metro, salud, educacion, servicios, metadata]) => {
+      .then(([comunas, hexagons, metro, salud, educacion, parvularia, servicios, metadata]) => {
         if (!active) return;
-        setDatasets({ comunas, hexagons, metro, salud, educacion, servicios, metadata });
+        setDatasets({ comunas, hexagons, metro, salud, educacion, parvularia, servicios, metadata });
       })
       .catch((err) => {
         if (!active) return;
@@ -115,6 +118,16 @@ export function HogarExplorer() {
     }
     return m;
   }, [datasets]);
+
+  const resolveHexForProperty = useCallback(
+    (prop: UserProperty): HexagonProps | null => {
+      const exact = hexByIdMap.get(prop.hexId);
+      if (exact) return exact;
+      if (!datasets) return null;
+      return findNearestHexagon(prop.lon, prop.lat, datasets.hexagons)?.hex ?? null;
+    },
+    [hexByIdMap, datasets]
+  );
 
   const comunaEvalMap = useMemo(() => {
     const m = new Map<number, EvaluatedZone>();
@@ -137,13 +150,13 @@ export function HogarExplorer() {
   const propertyEvalMap = useMemo(() => {
     const m = new Map<string, PropertyEvaluation>();
     for (const prop of userProperties) {
-      const hex = hexByIdMap.get(prop.hexId);
+      const hex = resolveHexForProperty(prop);
       if (hex) {
         m.set(prop.id, evaluateUserProperty(prop, hex, prefs, ufClpRef));
       }
     }
     return m;
-  }, [userProperties, hexByIdMap, prefs, ufClpRef]);
+  }, [userProperties, resolveHexForProperty, prefs, ufClpRef]);
 
   const comunaItems = useMemo(() => {
     if (!datasets) return [];
@@ -219,11 +232,11 @@ export function HogarExplorer() {
 
   const handleToggleCompareProperty = useCallback(
     (prop: UserProperty) => {
-      const hex = hexByIdMap.get(prop.hexId);
+      const hex = resolveHexForProperty(prop);
       if (!hex) return;
       toggleCompareItem({ kind: "property", key: `property:${prop.id}`, property: prop, hex });
     },
-    [hexByIdMap, toggleCompareItem]
+    [resolveHexForProperty, toggleCompareItem]
   );
 
   const handleToggleCompareSelected = useCallback(() => {
@@ -242,13 +255,13 @@ export function HogarExplorer() {
     (prop: UserProperty) => {
       const next = [prop, ...userProperties];
       persistProperties(next);
-      const hex = hexByIdMap.get(prop.hexId);
+      const hex = resolveHexForProperty(prop);
       if (hex) {
         setSelected({ kind: "property", id: prop.id, property: prop, hex });
         setFocusTarget({ lon: prop.lon, lat: prop.lat, zoom: 14.0, nonce: Date.now() });
       }
     },
-    [userProperties, persistProperties, hexByIdMap]
+    [userProperties, persistProperties, resolveHexForProperty]
   );
 
   const handleLoadSamples = useCallback(
@@ -275,12 +288,12 @@ export function HogarExplorer() {
 
   const handleSelectProperty = useCallback(
     (prop: UserProperty) => {
-      const hex = hexByIdMap.get(prop.hexId);
+      const hex = resolveHexForProperty(prop);
       if (!hex) return;
       setSelected({ kind: "property", id: prop.id, property: prop, hex });
       setFocusTarget({ lon: prop.lon, lat: prop.lat, zoom: 14.0, nonce: Date.now() });
     },
-    [hexByIdMap]
+    [resolveHexForProperty]
   );
 
   const handleEffectiveScaleChange = useCallback((scale: EffectiveScale, zoom: number) => {

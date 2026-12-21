@@ -191,6 +191,44 @@ def fetch_mineduc(force: bool) -> str:
     return "failed"
 
 
+def fetch_parvularia(force: bool) -> bool:
+    print("\n3b) Educación Parvularia — Jardines Infantiles y Salas Cuna (Geoportal IDE + MINEDUC 2025)")
+    wfs_url = (
+        "https://www.geoportal.cl/geoserver/Establecimientos_Educacion_Parvularia/ows"
+        "?service=WFS&version=2.0.0&request=GetFeature&outputFormat=application/json"
+        "&srsName=EPSG:4326"
+        "&typeNames=Establecimientos_Educacion_Parvularia:establecimientos_educacin_parvularia"
+        "&CQL_FILTER=cod_reg_es=13"
+    )
+    wfs_dest = RAW_DIR / "mineduc_parvularia_rm.geojson"
+    ok_wfs = download_file(wfs_url, wfs_dest, force=force, timeout=90)
+
+    # Actualización de matrícula/estado 2025 (opcional si está disponible)
+    rar_url = "https://datosabiertos.mineduc.cl/wp-content/uploads/2026/02/Resumen-Educacion-Parvularia-2025.rar"
+    rar_dest = RAW_DIR / "Resumen-Educacion-Parvularia-2025.rar"
+    csv_dest = RAW_DIR / "mineduc_parvularia_2025.csv"
+    if not is_cached(csv_dest, force):
+        if download_file(rar_url, rar_dest, force=force, timeout=90):
+            extract_dir = RAW_DIR / "parvularia_2025_extracted"
+            extract_dir.mkdir(parents=True, exist_ok=True)
+            res = subprocess.run(
+                ["tar", "-xf", str(rar_dest), "-C", str(extract_dir)],
+                capture_output=True,
+                text=True,
+            )
+            if res.returncode == 0:
+                found = find_mineduc_csv(extract_dir)
+                if found and found.stat().st_size > 1000:
+                    csv_dest.write_bytes(found.read_bytes())
+                    print(f"  [OK] Extracted {found.name} -> {csv_dest.name} ({csv_dest.stat().st_size:,} bytes)")
+            else:
+                print(f"  [WARN] tar parvularia 2025 failed: {res.stderr.strip()[:200]}")
+    else:
+        print(f"  [CACHE] {csv_dest.name} ({csv_dest.stat().st_size:,} bytes)")
+
+    return ok_wfs
+
+
 def fetch_cead(force: bool) -> bool:
     print("\n4) Seguridad CEAD (bastianolea/delincuencia_chile)")
     branch = "main"
@@ -298,6 +336,7 @@ def main() -> int:
     status["deis"] = fetch_deis_salud(args.force)
     edu_status = fetch_mineduc(args.force)
     status["mineduc"] = edu_status == "mineduc_csv"
+    status["parvularia"] = fetch_parvularia(args.force)
     status["cead"] = fetch_cead(args.force)
     status["enusc"] = fetch_enusc_sae(args.force)
 
@@ -317,6 +356,7 @@ def main() -> int:
         and status["deis"]
         and status["cead"]
         and status["enusc"]
+        and status["parvularia"]
         and (status["mineduc"] or overpass_res.get("osm_schools.json", False))
         and all(overpass_res.get(k, False) for k in OVERPASS_QUERIES)
     )

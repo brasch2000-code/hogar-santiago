@@ -32,7 +32,7 @@ export const METRIC_LABELS: Record<HeatmapMetric, string> = {
   score_precio: "Asequibilidad (Precio)",
   score_seguridad: "Seguridad (ENUSC + CEAD)",
   score_transporte: "Transporte (Metro + Comb.)",
-  score_educacion: "Educación (Colegios)",
+  score_educacion: "Educación (Colegios + Jardines)",
   score_salud: "Salud (DEIS)",
   score_servicios: "Servicios y parques",
 };

@@ -48,6 +48,7 @@ def main() -> int:
     metro_fc = load_fc("pois_metro.geojson")
     salud_fc = load_fc("pois_salud.geojson")
     edu_fc = load_fc("pois_educacion.geojson")
+    prv_fc = load_fc("pois_parvularia.geojson")
     serv_fc = load_fc("pois_servicios.geojson")
     meta = json.loads((PROC / "metadata.json").read_text(encoding="utf-8"))
 
@@ -83,6 +84,8 @@ def main() -> int:
     df_h = pd.DataFrame([f["properties"] for f in hex_fc["features"]])
     score_cols = [
         "score_transporte",
+        "score_colegios",
+        "score_parvularia",
         "score_educacion",
         "score_salud",
         "score_servicios",
@@ -90,7 +93,15 @@ def main() -> int:
         "score_enusc",
         "score_gravedad_cead",
     ]
-    extra_nonnull = ["metro_comb_dist_m", "enusc_vhdv_pct", "homicidios_tasa_100k", "lesiones_graves_tasa_100k"]
+    extra_nonnull = [
+        "metro_comb_dist_m",
+        "jardin_dist_m",
+        "jardines_1km",
+        "salas_cuna_1km",
+        "enusc_vhdv_pct",
+        "homicidios_tasa_100k",
+        "lesiones_graves_tasa_100k",
+    ]
     check(not df_h[score_cols + extra_nonnull].isna().any().any(), "Hexágonos: sin NaNs/nulos en puntajes ni métricas ENUSC/CEAD/combinación", errors)
     for col in score_cols:
         mn, mx = float(df_h[col].min()), float(df_h[col].max())
@@ -108,6 +119,8 @@ def main() -> int:
     n_comb = sum(1 for f in metro_fc["features"] if f["properties"].get("es_combinacion"))
     n_salud = len(salud_fc["features"])
     n_edu = len(edu_fc["features"])
+    n_prv = len(prv_fc["features"])
+    n_sc = sum(1 for f in prv_fc["features"] if f["properties"].get("tiene_sala_cuna"))
     serv_cats = pd.Series([f["properties"]["categoria"] for f in serv_fc["features"]]).value_counts().to_dict()
     n_sup = serv_cats.get("supermercado", 0)
     n_far = serv_cats.get("farmacia", 0)
@@ -117,6 +130,8 @@ def main() -> int:
     check(n_comb == 17, f"Estaciones Metro combinación == 17 (got {n_comb})", errors)
     check(n_salud >= 200, f"Centros de salud DEIS >= 200 (got {n_salud})", errors)
     check(n_edu >= 500, f"Colegios MINEDUC >= 500 (got {n_edu})", errors)
+    check(n_prv >= 800, f"Jardines y Salas Cuna >= 800 (got {n_prv})", errors)
+    check(n_sc >= 300, f"Establecimientos con Sala Cuna >= 300 (got {n_sc})", errors)
     check(n_sup >= 150, f"Supermercados OSM >= 150 (got {n_sup})", errors)
     check(n_far >= 200, f"Farmacias OSM >= 200 (got {n_far})", errors)
     check(n_pk >= 300, f"Parques OSM >= 300 (got {n_pk})", errors)
@@ -177,6 +192,22 @@ def main() -> int:
     print(near_comb[cols_m].to_string(index=False))
     print("-- Cerca de estación simple (<= 500 m, comb >= 1800 m):")
     print(near_single[cols_m].to_string(index=False))
+
+    print("\n=== TABLA EDUCACIÓN (COLEGIOS + JARDINES + SALAS CUNA) ===")
+    edu_sub = df_c[df_c["comuna"].isin(SAMPLE_COMUNAS)].copy()
+    edu_sub["orden"] = edu_sub["comuna"].apply(lambda x: SAMPLE_COMUNAS.index(x))
+    edu_sub = edu_sub.sort_values("orden")[
+        [
+            "comuna",
+            "colegios_total",
+            "jardines_total",
+            "salas_cuna_total",
+            "score_colegios",
+            "score_parvularia",
+            "score_educacion",
+        ]
+    ]
+    print(edu_sub.to_string(index=False))
 
     if errors:
         print(f"\nVALIDACIÓN FALLÓ ({len(errors)} errores):")
