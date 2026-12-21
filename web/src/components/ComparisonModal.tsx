@@ -297,10 +297,11 @@ export function ComparisonModal({
                 </tr>
                 <tr>
                   <td className="bg-slate-50 px-3 py-2 font-semibold text-slate-700">
-                    Seguridad (ENUSC + CEAD)
+                    Seguridad (ENUSC + CEAD + STOP)
                   </td>
                   {items.map(({ item }) => {
                     const e = item.kind === "property" ? item.hex : item.props;
+                    const h = item.kind === "comuna" ? null : item.kind === "property" ? item.hex : item.props;
                     return (
                       <td
                         key={item.key}
@@ -319,9 +320,23 @@ export function ComparisonModal({
                           Homic: {e.homicidios_tasa_100k.toFixed(1)} · Les.G:{" "}
                           {e.lesiones_graves_tasa_100k.toFixed(1)} /100k
                         </div>
-                        <div className="text-[10px] text-slate-400">
-                          DMCS ref.: {e.dmcs_tasa_100k.toLocaleString("es-CL")} /100k
-                        </div>
+                        {h ? (
+                          <>
+                            <div className="mt-0.5 text-[10px] font-medium text-slate-700">
+                              STOP 12m ({h.delta_seguridad_stop >= 0 ? "+" : ""}
+                              {h.delta_seguridad_stop.toFixed(1)} pts): RV {h.stop_robos_violencia_12m} · Les{" "}
+                              {h.stop_lesiones_12m} · RF {h.stop_robos_fuerza_12m}
+                            </div>
+                            <div className="text-[10px] text-slate-500">
+                              {h.cuadrante_nombre} · {h.comisaria_nombre}
+                            </div>
+                          </>
+                        ) : item.kind === "comuna" ? (
+                          <div className="mt-0.5 text-[10px] text-slate-500">
+                            Micro STOP: {item.props.seguridad_micro_min.toFixed(0)}–
+                            {item.props.seguridad_micro_max.toFixed(0)}/100
+                          </div>
+                        ) : null}
                       </td>
                     );
                   })}

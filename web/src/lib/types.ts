@@ -43,6 +43,12 @@ export interface ComunaProps {
   score_enusc: number;
   score_gravedad_cead: number;
   score_seguridad: number;
+  seguridad_micro_min: number;
+  seguridad_micro_max: number;
+  stop_robos_violencia_12m: number;
+  stop_lesiones_12m: number;
+  stop_robos_fuerza_12m: number;
+  stop_hurtos_12m: number;
   score_transporte: number;
   score_calidad_colegios: number;
   score_acceso_colegios: number;
@@ -121,6 +127,15 @@ export interface HexagonProps {
   score_salud: number;
   score_servicios: number;
   score_seguridad: number;
+  score_seguridad_comuna: number;
+  delta_seguridad_stop: number;
+  stop_nivel_relativo: "Más tranquilo" | "Promedio comunal" | "Presión alta" | "Foco crítico";
+  stop_robos_violencia_12m: number;
+  stop_lesiones_12m: number;
+  stop_robos_fuerza_12m: number;
+  stop_hurtos_12m: number;
+  cuadrante_nombre: string;
+  comisaria_nombre: string;
   score_enusc: number;
   score_gravedad_cead: number;
   enusc_vhdv_pct: number;
@@ -233,9 +248,11 @@ export interface DatasetMetadata {
     farmacias: number;
     parques: number;
     paraderos_bus_indexados: number;
+    cuadrantes_rm: number;
   };
   cead_periodo: string;
   enusc_periodo: string;
+  stop_periodo: string;
   paes_periodo: string;
   sned_periodo: string;
   calidad_escolar_calibracion?: {

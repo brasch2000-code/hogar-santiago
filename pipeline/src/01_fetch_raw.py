@@ -12,6 +12,8 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.parse
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import requests
@@ -386,6 +388,81 @@ def fetch_enusc_sae(force: bool) -> bool:
     return download_file(url, dest, force=force, timeout=60)
 
 
+STOP_FILTERS = {
+    "stop_robos_violencia.json": "EVE_ROB_VI",
+    "stop_lesiones.json": "EVE_LESIONES",
+    "stop_robos_fuerza.json": "EVE_ROB_FU",
+    "stop_hurtos.json": "EVE_HURTO",
+}
+
+
+def fetch_stop_carabineros(force: bool) -> bool:
+    print("\n4c) Micro-seguridad — Carabineros S.T.O.P. (últimos 365 días, hexágonos 600 m)")
+    if all(is_cached(RAW_DIR / fname, force) for fname in STOP_FILTERS):
+        for fname in STOP_FILTERS:
+            p = RAW_DIR / fname
+            print(f"  [CACHE] {fname} ({p.stat().st_size:,} bytes)")
+        return True
+
+    sess = requests.Session()
+    req_headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+    try:
+        r0 = sess.get("https://stop.carabineros.cl/", headers=req_headers, timeout=25)
+        r0.raise_for_status()
+    except Exception as exc:
+        print(f"  [ERR] Failed to initialize S.T.O.P. session: {exc}")
+        return False
+
+    xsrf = sess.cookies.get("XSRF-TOKEN")
+    if xsrf:
+        req_headers["X-XSRF-TOKEN"] = urllib.parse.unquote(xsrf)
+    req_headers["X-Requested-With"] = "XMLHttpRequest"
+    req_headers["Referer"] = "https://stop.carabineros.cl/"
+
+    hoy = datetime.now()
+    hasta = hoy.strftime("%Y-%m-%d 00:00")
+    desde = (hoy - timedelta(days=365)).strftime("%Y-%m-%d 23:59")
+    bbox_gs = f"{BBOX[1]},{BBOX[0]},{BBOX[3]},{BBOX[2]}"  # west,south,east,north
+
+    all_ok = True
+    for fname, flt in STOP_FILTERS.items():
+        dest = RAW_DIR / fname
+        if is_cached(dest, force):
+            print(f"  [CACHE] {fname} ({dest.stat().st_size:,} bytes)")
+            continue
+        url = f"https://stop.carabineros.cl/serviceCall4/{bbox_gs}/{flt}/13/{desde}/{hasta}"
+        print(f"  [POST] {fname} ({flt}, {desde[:10]}..{hasta[:10]})")
+        try:
+            r = sess.post(url, headers=req_headers, timeout=45)
+            r.raise_for_status()
+            payload = r.json()
+            feats = payload.get("features", [])
+            if not isinstance(feats, list) or len(feats) <= 100:
+                print(f"  [ERR] S.T.O.P. {flt} returned only {len(feats) if isinstance(feats, list) else 0} features")
+                all_ok = False
+                continue
+            dest.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+            total_ev = (feats[0].get("properties") or {}).get("event_count")
+            print(f"  [OK] {fname}: {len(feats) - 1:,} hexágonos, {total_ev} eventos ({dest.stat().st_size:,} bytes)")
+        except Exception as exc:
+            print(f"  [ERR] Failed S.T.O.P. {flt}: {exc}")
+            all_ok = False
+        time.sleep(0.5)
+    return all_ok
+
+
+def fetch_plan_cuadrante(force: bool) -> bool:
+    print("\n4d) Plan Cuadrante de Carabineros RM (Geoportal IDE Chile WFS)")
+    url = (
+        "https://www.geoportal.cl/geoserver/Plan_Cuadrante/ows"
+        "?service=WFS&version=2.0.0&request=GetFeature&outputFormat=application/json"
+        "&srsName=EPSG:4326&typeNames=Plan_Cuadrante:plan_cuadrante"
+        "&CQL_FILTER=com_codigo%20LIKE%20'13%25'"
+    )
+    dest = RAW_DIR / "plan_cuadrante_rm.geojson"
+    return download_file(url, dest, force=force, timeout=90)
+
+
 def fetch_overpass_query(filename: str, query: str, force: bool = False) -> bool:
     dest = RAW_DIR / filename
     if is_cached(dest, force):
@@ -454,6 +531,8 @@ def main() -> int:
     status["sned"] = fetch_sned_2026(args.force)
     status["cead"] = fetch_cead(args.force)
     status["enusc"] = fetch_enusc_sae(args.force)
+    status["stop_carabineros"] = fetch_stop_carabineros(args.force)
+    status["plan_cuadrante"] = fetch_plan_cuadrante(args.force)
 
     overpass_res = fetch_all_overpass(need_schools_fallback=(not status["mineduc"]), force=args.force)
     status["overpass"] = overpass_res
@@ -471,6 +550,8 @@ def main() -> int:
         and status["deis"]
         and status["cead"]
         and status["enusc"]
+        and status["stop_carabineros"]
+        and status["plan_cuadrante"]
         and status["parvularia"]
         and status["paes"]
         and status["sned"]

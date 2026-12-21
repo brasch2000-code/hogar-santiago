@@ -120,14 +120,31 @@ def main() -> int:
         "jardin_dist_m",
         "jardines_1km",
         "salas_cuna_1km",
+        "score_seguridad_comuna",
+        "delta_seguridad_stop",
+        "stop_nivel_relativo",
+        "stop_robos_violencia_12m",
+        "stop_lesiones_12m",
+        "stop_robos_fuerza_12m",
+        "stop_hurtos_12m",
+        "cuadrante_nombre",
+        "comisaria_nombre",
         "enusc_vhdv_pct",
         "homicidios_tasa_100k",
         "lesiones_graves_tasa_100k",
     ]
-    check(not df_h[score_cols + extra_nonnull].isna().any().any(), "Hexágonos: sin NaNs/nulos en puntajes ni métricas ENUSC/CEAD/combinación", errors)
+    check(not df_h[score_cols + extra_nonnull].isna().any().any(), "Hexágonos: sin NaNs/nulos en puntajes ni métricas ENUSC/CEAD/STOP/cuadrante", errors)
     for col in score_cols:
         mn, mx = float(df_h[col].min()), float(df_h[col].max())
         check(0.0 <= mn and mx <= 100.0, f"{col} en [0, 100] (min={mn:.1f}, max={mx:.1f})", errors)
+
+    d_min, d_max = float(df_h["delta_seguridad_stop"].min()), float(df_h["delta_seguridad_stop"].max())
+    check(-15.0 <= d_min and d_max <= 15.0, f"delta_seguridad_stop en [-15, 15] (min={d_min:.1f}, max={d_max:.1f})", errors)
+    for cname in ("Providencia", "Ñuñoa", "Santiago"):
+        sub_s = df_h[df_h["comuna"] == cname]["score_seguridad"]
+        rng = float(sub_s.max() - sub_s.min())
+        check(rng >= 15.0, f"Variación micro seguridad en {cname} >= 15 pts (rango={rng:.1f})", errors)
+    check(meta["counts"].get("cuadrantes_rm", 0) >= 250, f"Cuadrantes RM >= 250 (got {meta['counts'].get('cuadrantes_rm', 0)})", errors)
 
     # Coords inside Gran Santiago
     coords_ok = (
@@ -239,6 +256,22 @@ def main() -> int:
         ]
     ]
     print(edu_sub.to_string(index=False))
+
+    print(f"\n=== MICRO-SEGURIDAD STOP ({meta.get('stop_periodo')}) + PLAN CUADRANTE ===")
+    for cname in ("Providencia", "Ñuñoa", "Santiago", "Las Condes", "Maipú", "Puente Alto"):
+        sub = df_h[df_h["comuna"] == cname].sort_values("score_seguridad")
+        lo, hi = sub.iloc[0], sub.iloc[-1]
+        print(f"  {cname} (ancla={lo['score_seguridad_comuna']:.1f}):")
+        print(
+            f"    - Crítico : {lo['score_seguridad']:4.1f} (Δ={lo['delta_seguridad_stop']:+5.1f}) | "
+            f"RV={lo['stop_robos_violencia_12m']} Les={lo['stop_lesiones_12m']} RF={lo['stop_robos_fuerza_12m']} | "
+            f"{lo['cuadrante_nombre']} · {lo['comisaria_nombre']}"
+        )
+        print(
+            f"    - Calmado : {hi['score_seguridad']:4.1f} (Δ={hi['delta_seguridad_stop']:+5.1f}) | "
+            f"RV={hi['stop_robos_violencia_12m']} Les={hi['stop_lesiones_12m']} RF={hi['stop_robos_fuerza_12m']} | "
+            f"{hi['cuadrante_nombre']} · {hi['comisaria_nombre']}"
+        )
 
     if errors:
         print(f"\nVALIDACIÓN FALLÓ ({len(errors)} errores):")

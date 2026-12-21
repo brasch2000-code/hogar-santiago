@@ -276,10 +276,15 @@ export async function generateComparisonPdf(params: {
       }),
     ],
     [
-      "Seguridad (ENUSC + CEAD)",
+      "Seguridad (ENUSC + CEAD + STOP)",
       ...items.map(({ item }) => {
         const e = item.kind === "property" ? item.hex : item.props;
-        return `${e.score_seguridad.toFixed(1)}/100\nENUSC: ${e.enusc_vhdv_pct.toFixed(2)}% | Homic: ${e.homicidios_tasa_100k.toFixed(1)} | Les.G: ${e.lesiones_graves_tasa_100k.toFixed(1)}\nDMCS ref.: ${e.dmcs_tasa_100k.toLocaleString("es-CL")}/100k`;
+        if (item.kind === "comuna") {
+          return `${e.score_seguridad.toFixed(1)}/100 (Micro STOP: ${item.props.seguridad_micro_min.toFixed(0)}–${item.props.seguridad_micro_max.toFixed(0)})\nENUSC: ${e.enusc_vhdv_pct.toFixed(2)}% | Homic: ${e.homicidios_tasa_100k.toFixed(1)} | Les.G: ${e.lesiones_graves_tasa_100k.toFixed(1)}`;
+        }
+        const h = item.kind === "property" ? item.hex : item.props;
+        const dSign = h.delta_seguridad_stop >= 0 ? "+" : "";
+        return `${e.score_seguridad.toFixed(1)}/100 (${dSign}${h.delta_seguridad_stop.toFixed(1)} vs. comuna)\nSTOP 12m: RV ${h.stop_robos_violencia_12m} · Les ${h.stop_lesiones_12m} · RF ${h.stop_robos_fuerza_12m}\n${h.cuadrante_nombre} · ${h.comisaria_nombre}\nENUSC: ${e.enusc_vhdv_pct.toFixed(2)}% | Homic: ${e.homicidios_tasa_100k.toFixed(1)}`;
       }),
     ],
     [
@@ -412,7 +417,7 @@ export async function generateComparisonPdf(params: {
   doc.setFontSize(7.8);
   doc.setTextColor(71, 85, 105);
   const notes = [
-    `• Seguridad: 65% ENUSC ${metadata.enusc_periodo} SAE (INE, % hogares victimizados por delitos violentos) + 35% gravedad CEAD ${metadata.cead_periodo} (homicidios y lesiones graves por 100k hab.). La tasa DMCS se incluye solo como referencia (se infla en zonas con alta población flotante).`,
+    `• Seguridad: ancla comunal 65% ENUSC ${metadata.enusc_periodo} SAE (INE) + 35% gravedad CEAD ${metadata.cead_periodo}. A escala micro, modulación intra-comunal ±15 pts según Carabineros S.T.O.P. (${metadata.stop_periodo}: robos c/violencia, lesiones y robos c/fuerza; hurtos solo referencia) y asignación de Cuadrante/Comisaría (IDE Chile).`,
     "• Transporte: OpenStreetMap — 45% distancia al Metro más cercano, 25% distancia a las 17 estaciones de combinación, 10% densidad en 1 km (doble peso a combinación) y 20% paraderos Red en 500 m.",
     `• Educación: 80% colegios (80% calidad académica PAES ${metadata.paes_periodo} + SNED/SIMCE ${metadata.sned_periodo} sobre ${metadata.counts.colegios_evaluados} colegios K-12 evaluados, 20% acceso/diversidad en 2 km) + 20% jardines infantiles y salas cuna (${metadata.counts.jardines_infantiles} jardines, ${metadata.counts.salas_cuna} con sala cuna).`,
     "• Salud: DEIS / MINSAL (839 recintos vigentes). Servicios y parques: OpenStreetMap (supermercados, farmacias y parques).",

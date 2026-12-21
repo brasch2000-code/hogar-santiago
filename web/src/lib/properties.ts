@@ -191,7 +191,7 @@ export function buildProsAndCons(
     contras.push(`Ligeramente sobre tu presupuesto (+${diffB}%).`);
   }
 
-  // Security (ENUSC + CEAD)
+  // Security (ENUSC + CEAD + micro STOP)
   if (env.score_seguridad >= 72) {
     pros.push(
       `Seguridad destacada (${env.score_seguridad.toFixed(0)}/100 · ${env.enusc_vhdv_pct
@@ -204,6 +204,17 @@ export function buildProsAndCons(
         .toFixed(1)
         .replace(".", ",")}% victimización ENUSC).`
     );
+  }
+  if (hex) {
+    if (hex.delta_seguridad_stop <= -8) {
+      contras.push(
+        `Foco delictual micro según Carabineros STOP (${hex.delta_seguridad_stop.toFixed(0)} pts vs. comuna · ${hex.stop_robos_violencia_12m} robos c/violencia en 12 m).`
+      );
+    } else if (hex.delta_seguridad_stop >= 8) {
+      pros.push(
+        `Sector más tranquilo que el promedio comunal (+${hex.delta_seguridad_stop.toFixed(0)} pts STOP Carabineros).`
+      );
+    }
   }
 
   // Transport & Metro combinations

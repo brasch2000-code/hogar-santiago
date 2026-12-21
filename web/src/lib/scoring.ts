@@ -30,7 +30,7 @@ export const WEIGHT_LABELS: Record<WeightKey, string> = {
 export const METRIC_LABELS: Record<HeatmapMetric, string> = {
   score_total: "Puntaje Total",
   score_precio: "Asequibilidad (Precio)",
-  score_seguridad: "Seguridad (ENUSC + CEAD)",
+  score_seguridad: "Seguridad (ENUSC + CEAD + STOP)",
   score_transporte: "Transporte (Metro + Comb.)",
   score_educacion: "Educación (Calidad + Jardines)",
   score_calidad_colegios: "Calidad Colegios (PAES + SNED)",

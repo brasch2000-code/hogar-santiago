@@ -39,6 +39,7 @@ interface ZoneDetailDrawerProps {
   ufClpRef: number;
   enuscPeriodo: string;
   ceadPeriodo: string;
+  stopPeriodo: string;
   paesPeriodo: string;
   snedPeriodo: string;
   inCompare: boolean;
@@ -55,6 +56,7 @@ export function ZoneDetailDrawer({
   ufClpRef,
   enuscPeriodo,
   ceadPeriodo,
+  stopPeriodo,
   paesPeriodo,
   snedPeriodo,
   inCompare,
@@ -352,10 +354,73 @@ export function ZoneDetailDrawer({
                 <div className="text-[10px] text-slate-400">No pondera el índice</div>
               </div>
             </div>
+            {isMicro && hexProps ? (
+              <div className="mt-2.5 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5">
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="text-[10.5px] font-bold text-slate-800">
+                    Entorno micro — Carabineros STOP
+                  </span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[9.5px] font-semibold ${
+                      hexProps.stop_nivel_relativo === "Más tranquilo"
+                        ? "bg-emerald-100 text-emerald-800"
+                        : hexProps.stop_nivel_relativo === "Foco crítico"
+                        ? "bg-rose-100 text-rose-800"
+                        : hexProps.stop_nivel_relativo === "Presión alta"
+                        ? "bg-amber-100 text-amber-800"
+                        : "bg-slate-200 text-slate-700"
+                    }`}
+                  >
+                    {hexProps.stop_nivel_relativo} (
+                    {hexProps.delta_seguridad_stop >= 0 ? "+" : ""}
+                    {hexProps.delta_seguridad_stop.toFixed(1)} vs. {hexProps.score_seguridad_comuna.toFixed(0)})
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 gap-1 text-center text-[10px]">
+                  <div className="rounded bg-white py-1 ring-1 ring-slate-200/80">
+                    <div className="font-mono text-xs font-bold text-slate-900">
+                      {hexProps.stop_robos_violencia_12m}
+                    </div>
+                    <div className="text-[9px] text-slate-500">R. Viol.</div>
+                  </div>
+                  <div className="rounded bg-white py-1 ring-1 ring-slate-200/80">
+                    <div className="font-mono text-xs font-bold text-slate-900">
+                      {hexProps.stop_lesiones_12m}
+                    </div>
+                    <div className="text-[9px] text-slate-500">Lesiones</div>
+                  </div>
+                  <div className="rounded bg-white py-1 ring-1 ring-slate-200/80">
+                    <div className="font-mono text-xs font-bold text-slate-900">
+                      {hexProps.stop_robos_fuerza_12m}
+                    </div>
+                    <div className="text-[9px] text-slate-500">R. Fuerza</div>
+                  </div>
+                  <div className="rounded bg-white py-1 ring-1 ring-slate-200/80">
+                    <div className="font-mono text-xs font-bold text-slate-500">
+                      {hexProps.stop_hurtos_12m}
+                    </div>
+                    <div className="text-[9px] text-slate-400">Hurtos ref.</div>
+                  </div>
+                </div>
+                <div className="mt-2 rounded bg-white px-2 py-1 text-[10.5px] text-slate-700 ring-1 ring-slate-200/80">
+                  <strong>{hexProps.cuadrante_nombre}</strong> · {hexProps.comisaria_nombre}
+                </div>
+                <p className="mt-1.5 text-[9.5px] leading-tight text-slate-500">
+                  Casos estimados 12 m ({stopPeriodo}). Modula ±15 pts el ancla comunal ENUSC+CEAD sin que la baja denuncia altere el ranking entre comunas.
+                </p>
+              </div>
+            ) : selected.kind === "comuna" ? (
+              <div className="mt-2 rounded-lg bg-slate-50 px-2.5 py-1.5 text-[10.5px] text-slate-600">
+                Rango micro STOP en la comuna:{" "}
+                <strong className="font-mono text-slate-900">
+                  {selected.props.seguridad_micro_min.toFixed(0)}–{selected.props.seguridad_micro_max.toFixed(0)}/100
+                </strong>
+                . Haz zoom para ver focos y cuadrantes.
+              </div>
+            ) : null}
             <p className="mt-2 text-[10px] leading-tight text-slate-500">
-              La tasa DMCS agrupa delitos menores y se infla en comunas con alta población flotante
-              (ej. Providencia, Santiago). El índice compuesto corrige eso usando ENUSC {enuscPeriodo} + delitos
-              graves CEAD {ceadPeriodo}.
+              Ancla comunal: ENUSC {enuscPeriodo} (65%) + delitos graves CEAD {ceadPeriodo} (35%).
+              La tasa DMCS solo se muestra como referencia por la población flotante.
             </p>
           </section>
 

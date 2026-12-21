@@ -5,7 +5,7 @@ Documento de traspaso autocontenido para continuar el desarrollo en una nueva co
 ---
 
 ## 1. Estado Actual del Proyecto
-**Todo el MVP local (Fases 0, 1, 2, 3 + Jardines Infantiles/Salas Cuna + Calidad Académica PAES 2026 & SNED 2026–2027) está completo, validado, probado en navegador con 0 errores de consola y guardado en Git.**
+**Todo el MVP local (Fases 0, 1, 2, 3 + Jardines Infantiles/Salas Cuna + Calidad Académica PAES 2026 & SNED 2026–2027 + Micro-seguridad Carabineros S.T.O.P. & Plan Cuadrante) está completo, validado, probado en navegador con 0 errores de consola y guardado en Git.**
 
 ### Historial de commits en `d:\Hogar`
 * `2d8506f` — Fase 0 y Fase 1: estructura, pipeline de datos abiertos Gran Santiago y esquema PostGIS.
@@ -13,12 +13,13 @@ Documento de traspaso autocontenido para continuar el desarrollo en una nueva co
 * `11625ca` — Fase 2: app web Next.js + MapLibre GL JS (Macro ↔ Micro por zoom, capas, sliders dinámicos, ranking en vivo y ficha detallada).
 * `cc63399` — Fase 3: Mis Propiedades (Pieza B), comparador lado a lado (hasta 3) con gráfico radar SVG, pros/contras automáticos y generador de informe PDF (`jspdf` + `jspdf-autotable`).
 * `92c5dd9` — Integración de **1.340 jardines infantiles y salas cuna** (`639` con sala cuna) en Educación (`65%` colegios + `35%` jardines/SC), capa rosa en el mapa, ficha, comparador, PDF y PostGIS.
-* *(este commit)* — Integración de **calidad académica de colegios (PAES 2026 + SNED 2026–2027 base SIMCE)** sobre `1.561 / 1.610` colegios regulares K-12 (`97,0%`, `r = 0,815`), capa coloreada por calidad, mapa de calor `score_calidad_colegios`, ficha, comparador, PDF y PostGIS.
+* `396d4d1` — Integración de **calidad académica de colegios (PAES 2026 + SNED 2026–2027 base SIMCE)** sobre `1.561 / 1.610` colegios regulares K-12 (`97,0%`, `r = 0,815`), capa coloreada por calidad, mapa de calor `score_calidad_colegios`, ficha, comparador, PDF y PostGIS.
+* *(este commit)* — Integración de **sectorización micro de seguridad (Carabineros S.T.O.P. 12m + Plan Cuadrante RM en ficha)**: modulación intra-comunal `±15 pts` en torno al ancla ENUSC+CEAD, asignación de Cuadrante/Comisaría en ficha/comparador/PDF (sin capa visual de cuadrantes en el mapa) y PostGIS.
 
 **Últimas verificaciones:**
-* `python pipeline/src/03_validate.py` → `VALIDACIÓN EXITOSA` (todos los checks en `[OK]`).
+* `python pipeline/src/03_validate.py` → `VALIDACIÓN EXITOSA` (todos los checks en `[OK]`, `hexagons_gran_santiago.geojson` = `4,66 MB`).
 * `npm run build` en `d:\Hogar\web` → `exit code 0`, 0 errores TypeScript.
-* QA visual en navegador (`http://localhost:3000`) → 0 errores de consola, `/data/pois_educacion.geojson` y `/data/hexagons_gran_santiago.geojson` HTTP `200`, calor `Calidad Colegios (PAES + SNED)`, capa coloreada `1561/2705`, `Edu` en ranking, ficha comuna/micro con PAES/SNED/mejor colegio cercano, y modal comparador resaltando mejor Educación.
+* QA visual en navegador (`http://localhost:3000`) → 0 errores de consola y 0 peticiones fallidas, `Capas` sin toggle de cuadrantes, calor `Seguridad (ENUSC + CEAD + STOP)` con variación intra-comunal en Micro, ficha con bloque `Entorno micro — Carabineros STOP` + Cuadrante/Comisaría, y modal comparador mostrando pros/contras y filas STOP.
 
 ---
 
@@ -61,7 +62,7 @@ d:\Hogar\
 │   ├── sql\
 │   │   └── 001_postgis_schema.sql       # Esquema Supabase/PostGIS idempotente listo para Fase 4
 │   └── src\
-│       ├── 01_fetch_raw.py              # Descarga BCN, DEIS, MINEDUC 2026, Parvularia WFS+2025, PAES 2026, SNED 2026-27, CEAD, INE, ENUSC, OSM
+│       ├── 01_fetch_raw.py              # Descarga BCN, DEIS, MINEDUC 2026, Parvularia, PAES 2026, SNED 2026-27, CEAD, INE, ENUSC, STOP, Plan Cuadrante, OSM
 │       ├── 02_build_datasets.py         # Grilla hexagonal (450 m), cKDTree, puntajes y exportación GeoJSON
 │       └── 03_validate.py               # Controles automáticos y tablas de control
 └── web\
@@ -91,7 +92,7 @@ d:\Hogar\
 
 ### Conteos validados (`pipeline/data/processed/metadata.json`)
 * **37 comunas** del Gran Santiago (32 Provincia de Santiago + Puente Alto, San Bernardo, Padre Hurtado, Colina y Lampa).
-* **2.533 hexágonos urbanos** (`450 m` de radio; `hexagons_gran_santiago.geojson` = `3,98 MB`).
+* **2.533 hexágonos urbanos** (`450 m` de radio; `hexagons_gran_santiago.geojson` = `4,66 MB`).
 * **127 estaciones de Metro** deduplicadas, con las **17 combinaciones** etiquetadas (`es_combinacion: true`, `lineas_comb`).
 * **839 establecimientos de salud** vigentes (DEIS / MINSAL, `datos.gob.cl`).
 * **2.705 colegios vigentes** (MINEDUC Directorio Oficial 2026): **`1.610` regulares K-12**, **`1.561` evaluados (`97,0%`)**, **`130` de rendimiento Alto (`>= 68`)** y **`443` Excelencia Académica SNED**.
@@ -100,11 +101,11 @@ d:\Hogar\
 * **1.340 jardines infantiles y salas cuna** (**`639` con sala cuna**) — Geoportal IDE Chile WFS (MINEDUC / JUNJI / Integra) + Resumen Parvularia 2025.
   * *Nota:* En el sector oriente (Vitacura, Las Condes, Providencia) aparecen menos jardines porque muchos jardines particulares funcionan fuera de SIGE/JUNJI/Integra.
 * **Servicios (OSM):** `508` supermercados, `1.224` farmacias, `1.787` parques con nombre + `12.147` paraderos Red indexados.
-* **Seguridad:** **ENUSC 2024 SAE (INE)** (`37/37` comunas) + **CEAD 2025** (12 meses completos) + proyecciones población **INE 2025**.
+* **Seguridad:** **ENUSC 2024 SAE (INE)** (`37/37` comunas) + **CEAD 2025** (12 meses completos) + proyecciones población **INE 2025** + **Carabineros S.T.O.P.** (`2025-12-21` a `2026-12-19`, hexágonos oficiales `600 m`: `55.446` robos c/violencia, `24.509` lesiones, `54.156` robos c/fuerza, `45.638` hurtos ref.) + **Plan Cuadrante RM** (Geoportal IDE Chile WFS, **`325` cuadrantes** asignados a ficha).
 
 ### Fórmulas de sub-puntajes (0–100)
 * **`score_precio`:** Evaluado en el cliente según presupuesto máx. y superficie (`<=70%`: 100 pts; `70–100%`: 100→72; `100–130%`: 72→25; `130–165%`: 25→0). Precios micro = precio comunal Pieza A × `factor_micro_precio` (`[0.85, 1.20]`, media `1.00` por comuna).
-* **`score_seguridad`:** `65%` `score_enusc` (inverso lineal P5–P95 de `% hogares victimizados delitos violentos`) + `35%` `score_gravedad_cead` (inverso `log1p` P5–P95 de `10*homicidios_100k + lesiones_graves_100k`). Se expone también `dmcs_tasa_100k` solo como referencia (se infla por población flotante en comunas comerciales).
+* **`score_seguridad`:** **Comuna:** `65%` `score_enusc` + `35%` `score_gravedad_cead` (`[12, 96]`). **Micro:** ancla comunal + modulación intra-comunal **`±15 pts`** según `z-score` de `log1p(2*RV + 1.5*Les + RF)` proyectado desde S.T.O.P. (muestreo 7 pts × ratio área, media `0` por comuna; hurtos solo ref.), acotado a `[5, 98]`. Cuadrante y Comisaría se muestran solo en la ficha/comparador/PDF (sin capa visual).
 * **`score_transporte` (micro):** `45%` `exp(-metro_dist_m/1800)` + `25%` `exp(-metro_comb_dist_m/2400)` + `10%` `(metro_1km + metro_comb_1km)/3` + `20%` `paraderos_500m/12`.
 * **`score_calidad_colegios` (micro):** Sobre colegios regulares K-12 evaluados en `2 km` (o los `3` más cercanos): `PAES_eq` (`70%` PAES + `30%` SNED calibrado si existen ambos) mapeado `[440, 860] -> [5, 100]`; `55%` top-3 calidad + `45%` promedio ponderado por `exp(-dist/1400)`, con decaimiento si el más cercano está `> 1,5 km`.
 * **`score_educacion` (micro):** **`80%` `score_colegios`** (`80%` `score_calidad_colegios` + `20%` `score_acceso_colegios` en `2 km`) + **`20%` `score_parvularia`** (`40%` `exp(-jardin_dist_m/900)` + `35%` jardines en 1 km + `25%` salas cuna en 1 km).
@@ -129,6 +130,8 @@ d:\Hogar\
 5. **IDs de hexágonos y `localStorage`:** Al regenerar la grilla hexagonal el conteo puede variar ligeramente (desplazando `hex_id`). `HogarExplorer.tsx` y `PropertiesPanel.tsx` ya usan fallback `findNearestHexagon(lon, lat)` vía `resolveHexForProperty` para no perder propiedades guardadas.
 6. **RadarChart SVG / Canvas PDF:** `pointFor` / `ptFor` reciben `clamp = false` al posicionar etiquetas (`118%`), evitando que las etiquetas se peguen a los vértices cercanos a `100`.
 7. **Git local:** No hay `user.name`/`user.email` global; usar `git -c user.name="Hogar Dev" -c user.email="dev@local" commit ...` o configurar solo local si el usuario lo pide.
+8. **Carabineros S.T.O.P. (`stop.carabineros.cl/serviceCall4`):** es una app Laravel que exige iniciar sesión `requests.Session()`, hacer `GET /` para capturar cookie `XSRF-TOKEN` y enviarla decodificada (`urllib.parse.unquote`) en el header `X-XSRF-TOKEN` junto con `X-Requested-With: XMLHttpRequest` y `Referer`. `features[0]` es el resumen del bbox (no un hexágono).
+9. **No correr `npm run build` con `next dev` activo** sobre la misma carpeta `.next`; si pasa, detener `dev`, borrar `d:\Hogar\web\.next` y volver a levantar `dev`.
 
 ---
 
@@ -138,8 +141,8 @@ d:\Hogar\
 1. **Calidad de colegios (COMPLETADO — PAES 2026 + SNED 2026–2027):**
    * Ya integrado sobre `1.561 / 1.610` colegios regulares K-12. Cuando la Agencia de Calidad restaure su servidor Alfresco, se podrá sumar opcionalmente el puntaje **SIMCE** directo por grado y la **Categoría de Desempeño** oficial.
    * Opcional: complementar jardines infantiles particulares fuera de SIGE/JUNJI/Integra (especialmente sector oriente) con `amenity=kindergarten` / `childcare` de OpenStreetMap (deduplicados contra los 1.340 oficiales).
-2. **Sectorización micro de seguridad:**
-   * Investigar **cuadrantes STOP de Carabineros** o polígonos/reportes municipales de seguridad para diferenciar riesgo intra-comunal (manteniendo ENUSC 2024 + CEAD 2025 como ancla comunal y mostrando los datos crudos).
+2. **Sectorización micro de seguridad (COMPLETADO — Carabineros S.T.O.P. 12m + Plan Cuadrante en ficha):**
+   * Ya integrado con modulación intra-comunal `±15 pts` en torno al ancla ENUSC 2024 + CEAD 2025 y asignación de Cuadrante/Comisaría en la ficha, comparador y PDF (sin capa visual de cuadrantes en el mapa).
 3. **Mejores datos de precios:**
    * Calibrar el `factor_micro_precio` actual usando capas públicas de **Áreas Homogéneas del SII** (avalúo fiscal relativo por micro-sector).
    * Evaluar fuentes futuras para comercialización (CBR licenciado, alianzas con corredoras, crowdsourcing).

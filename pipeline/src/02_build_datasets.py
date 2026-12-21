@@ -907,6 +907,130 @@ def to_feature_collection(items: list[dict]) -> dict:
     return {"type": "FeatureCollection", "features": features}
 
 
+def format_comisaria(raw_unidad: str, raw_dest: str) -> str:
+    txt = str(raw_unidad or raw_dest or "").strip()
+    if not txt:
+        return "Sin información"
+    txt = re.sub(r"\s+", " ", txt)
+    txt = txt.title()
+    # Clean Chilean ordinal police abbreviations (e.g., "19A." -> "19ª", "21A.COM." -> "21ª Comisaría ")
+    txt = re.sub(r"\b(\d+)(?:A|Ra|Da|Ta|Va|Ma|Na)\.\s*", r"\1ª ", txt)
+    txt = re.sub(r"\bSubcom\.\s*", "Subcomisaría ", txt)
+    txt = re.sub(r"\bCom\.\s*", "Comisaría ", txt)
+    txt = re.sub(r"\bEst\.\s*", "Estación ", txt)
+    txt = re.sub(r"\b2Do\.\s*", "2° ", txt)
+    txt = txt.replace("Pablo.Silva", "Pablo Silva")
+    txt = re.sub(r"\s+", " ", txt).strip()
+    # Restore Chilean Spanish accents on common comuna/place names
+    replacements = {
+        "Nunoa": "Ñuñoa",
+        "Maipu": "Maipú",
+        "Penalolen": "Peñalolén",
+        "Penaflor": "Peñaflor",
+        "Conchali": "Conchalí",
+        "San Ramon": "San Ramón",
+        "San Joaquin": "San Joaquín",
+        "Poblacion": "Población",
+        " De ": " de ",
+        " Del ": " del ",
+    }
+    for old, new in replacements.items():
+        txt = txt.replace(old, new)
+    return txt
+
+
+def load_stop_layers() -> tuple[dict[str, tuple[cKDTree, np.ndarray]], float, str]:
+    files = {
+        "rob_vi": "stop_robos_violencia.json",
+        "les": "stop_lesiones.json",
+        "rob_fu": "stop_robos_fuerza.json",
+        "hurto": "stop_hurtos.json",
+    }
+    layers: dict[str, tuple[cKDTree, np.ndarray]] = {}
+    stop_area = None
+    periodo = ""
+
+    for key, fname in files.items():
+        data = json.loads((RAW_DIR / fname).read_text(encoding="utf-8"))
+        feats = data.get("features", [])
+        if not feats:
+            raise RuntimeError(f"Archivo S.T.O.P. vacío: {fname}")
+        f0_props = feats[0].get("properties") or {}
+        if not periodo and f0_props.get("event_fecha_min") and f0_props.get("event_fecha_max"):
+            periodo = f"{f0_props['event_fecha_min']} a {f0_props['event_fecha_max']}"
+
+        pts_xy = []
+        vals = []
+        for f in feats[1:]:
+            cant = (f.get("properties") or {}).get("cantidad")
+            if cant is None:
+                continue
+            geom = f.get("geometry") or {}
+            coords = geom.get("coordinates") or []
+            if geom.get("type") == "Polygon" and coords and coords[0]:
+                ring = coords[0]
+                if stop_area is None and len(ring) >= 4:
+                    sx, sy = to_xy([p[1] for p in ring], [p[0] for p in ring])
+                    stop_area = 0.5 * abs(float(np.dot(sx[:-1], sy[1:]) - np.dot(sx[1:], sy[:-1])))
+                lons = [p[0] for p in ring[:-1]] or [ring[0][0]]
+                lats = [p[1] for p in ring[:-1]] or [ring[0][1]]
+                cx, cy = to_xy(float(np.mean(lats)), float(np.mean(lons)))
+                pts_xy.append((float(cx), float(cy)))
+                vals.append(float(cant))
+
+        arr_pts = np.array(pts_xy, dtype=float)
+        arr_vals = np.array(vals, dtype=float)
+        layers[key] = (cKDTree(arr_pts), arr_vals)
+        print(f"STOP {key}: {len(arr_vals):,} hexágonos, {int(round(float(np.sum(arr_vals)))):,} eventos")
+
+    if not stop_area or stop_area <= 0:
+        stop_area = 234800.0
+    print(f"STOP periodo: {periodo} | área hex oficial: {stop_area / 1e6:.4f} km²")
+    return layers, float(stop_area), periodo
+
+
+def load_plan_cuadrante():
+    data = json.loads((RAW_DIR / "plan_cuadrante_rm.geojson").read_text(encoding="utf-8"))
+    entries = []
+    centroids_xy = []
+    for f in data.get("features", []):
+        geom = f.get("geometry") or {}
+        gtype = geom.get("type")
+        if gtype not in ("Polygon", "MultiPolygon"):
+            continue
+        polys = [geom["coordinates"]] if gtype == "Polygon" else geom["coordinates"]
+        all_pts = [pt for poly in polys for ring in poly for pt in ring]
+        if not all_pts:
+            continue
+        lons = [p[0] for p in all_pts]
+        lats = [p[1] for p in all_pts]
+        bbox = (min(lons), min(lats), max(lons), max(lats))
+        props = f.get("properties") or {}
+        raw_desc = str(props.get("cua_descri") or "").strip()
+        raw_num = str(props.get("num_cuad") or "").strip()
+        cuad_nom = raw_desc if raw_desc else (f"Cuadrante {raw_num}" if raw_num else "Sin cuadrante")
+        com_nom = format_comisaria(props.get("unidad"), props.get("destacamen"))
+        cx, cy = to_xy(float(np.mean(lats)), float(np.mean(lons)))
+        centroids_xy.append((float(cx), float(cy)))
+        entries.append((bbox, polys, cuad_nom, com_nom))
+
+    tree = cKDTree(np.array(centroids_xy, dtype=float))
+
+    def match_cuadrante(lon: float, lat: float) -> tuple[str, str]:
+        for (minx, miny, maxx, maxy), polys, cuad_nom, com_nom in entries:
+            if minx <= lon <= maxx and miny <= lat <= maxy:
+                for poly in polys:
+                    if point_in_polygon(lon, lat, poly):
+                        return cuad_nom, com_nom
+        # Fallback for border hexagons: nearest cuadrante centroid
+        qx, qy = to_xy(lat, lon)
+        _, idx = tree.query([float(qx), float(qy)], k=1)
+        return entries[int(idx)][2], entries[int(idx)][3]
+
+    print(f"Plan Cuadrante RM cargado: {len(entries)} cuadrantes")
+    return match_cuadrante, len(entries)
+
+
 def main() -> None:
     comunas_features = load_comunas()
     match_comuna, comuna_entries = build_comuna_matcher(comunas_features)
@@ -916,6 +1040,8 @@ def main() -> None:
     prices_map = {int(c["cod_comuna"]): c for c in prices_raw["comunas"]}
 
     cead_map, cead_period, enusc_period = load_cead_security()
+    stop_layers, stop_area, stop_periodo = load_stop_layers()
+    match_cuadrante, n_cuadrantes_rm = load_plan_cuadrante()
 
     metro = load_metro(match_comuna)
     metro_comb = [m for m in metro if m["es_combinacion"]]
@@ -991,6 +1117,25 @@ def main() -> None:
     sup_1k = t_super.query_ball_point(hex_xy, r=1000.0, return_length=True)
     far_1k = t_farma.query_ball_point(hex_xy, r=1000.0, return_length=True)
     par_1k = t_parque.query_ball_point(hex_xy, r=1000.0, return_length=True)
+
+    # Project STOP 600m hex counts onto our 450m hexes via 7-point sampling * area_ratio
+    r_stop = math.sqrt(stop_area / (1.5 * math.sqrt(3.0)))
+    hit_r = r_stop * 0.95
+    our_area = 1.5 * math.sqrt(3.0) * (HEX_RADIUS_M ** 2)
+    area_ratio = our_area / stop_area
+    sample_offsets = [(0.0, 0.0)] + [
+        (250.0 * math.cos(math.radians(60 * k + 30)), 250.0 * math.sin(math.radians(60 * k + 30)))
+        for k in range(6)
+    ]
+    stop_proj: dict[str, np.ndarray] = {}
+    for key, (tree, vals) in stop_layers.items():
+        acc = np.zeros(len(kept), dtype=float)
+        for ox, oy in sample_offsets:
+            qpts = np.column_stack([hex_xy[:, 0] + ox, hex_xy[:, 1] + oy])
+            dists, idxs = tree.query(qpts, k=1)
+            hit = dists <= hit_r
+            acc[hit] += vals[idxs[hit]]
+        stop_proj[key] = np.round((acc / len(sample_offsets)) * area_ratio).astype(int)
 
     hex_records = []
     for i, (cx, cy, lon, lat, cod) in enumerate(kept):
@@ -1095,7 +1240,13 @@ def main() -> None:
         score_servicios = round(min(100.0, 0.40 * s_sup + 0.25 * s_far + 0.35 * s_pk), 1)
 
         sec = cead_map[cod]
-        score_seguridad = sec["score_seguridad"]
+        score_seguridad_comuna = sec["score_seguridad"]
+        rv_12m = int(stop_proj["rob_vi"][i])
+        les_12m = int(stop_proj["les"][i])
+        rf_12m = int(stop_proj["rob_fu"][i])
+        hur_12m = int(stop_proj["hurto"][i])
+        riesgo_stop = 2.0 * rv_12m + 1.5 * les_12m + 1.0 * rf_12m
+        cuad_nom, com_nom = match_cuadrante(lon, lat)
 
         # Raw micro-accessibility index used to modulate comuna reference price
         micro_access = 0.45 * score_transporte + 0.35 * score_servicios + 0.20 * score_salud
@@ -1148,7 +1299,15 @@ def main() -> None:
             "score_educacion": score_educacion,
             "score_salud": score_salud,
             "score_servicios": score_servicios,
-            "score_seguridad": score_seguridad,
+            "score_seguridad": score_seguridad_comuna,
+            "score_seguridad_comuna": score_seguridad_comuna,
+            "stop_robos_violencia_12m": rv_12m,
+            "stop_lesiones_12m": les_12m,
+            "stop_robos_fuerza_12m": rf_12m,
+            "stop_hurtos_12m": hur_12m,
+            "riesgo_stop": riesgo_stop,
+            "cuadrante_nombre": cuad_nom,
+            "comisaria_nombre": com_nom,
             "score_enusc": sec["score_enusc"],
             "score_gravedad_cead": sec["score_gravedad_cead"],
             "enusc_vhdv_pct": sec["enusc_vhdv_pct"],
@@ -1170,6 +1329,36 @@ def main() -> None:
         else:
             norm_mult = np.ones_like(vals)
         df_hex.loc[grp.index, "factor_micro_precio"] = np.round(norm_mult, 3)
+
+    # Intra-comunal micro-security modulation (±15 pts around ENUSC+CEAD comuna anchor)
+    df_hex["log_riesgo_stop"] = np.log1p(np.maximum(df_hex["riesgo_stop"].to_numpy(dtype=float), 0.0))
+    df_hex["delta_seguridad_stop"] = 0.0
+    for cod, grp in df_hex.groupby("cod_comuna"):
+        vals = grp["log_riesgo_stop"].to_numpy(dtype=float)
+        std = float(np.std(vals))
+        if len(vals) > 1 and std > 1e-6:
+            z = (vals - float(np.mean(vals))) / std
+            raw_delta = np.clip(-7.5 * z, -15.0, 15.0)
+            centered = np.clip(raw_delta - float(np.mean(raw_delta)), -15.0, 15.0)
+        else:
+            centered = np.zeros_like(vals)
+        df_hex.loc[grp.index, "delta_seguridad_stop"] = np.round(centered, 1)
+
+    df_hex["score_seguridad"] = np.round(
+        np.clip(df_hex["score_seguridad_comuna"] + df_hex["delta_seguridad_stop"], 5.0, 98.0),
+        1,
+    )
+
+    def stop_nivel_label(delta: float) -> str:
+        if delta >= 6.0:
+            return "Más tranquilo"
+        if delta <= -11.0:
+            return "Foco crítico"
+        if delta <= -6.0:
+            return "Presión alta"
+        return "Promedio comunal"
+
+    df_hex["stop_nivel_relativo"] = df_hex["delta_seguridad_stop"].apply(stop_nivel_label)
 
     hex_features = []
     for row in df_hex.to_dict(orient="records"):
@@ -1223,6 +1412,15 @@ def main() -> None:
             "score_salud": row["score_salud"],
             "score_servicios": row["score_servicios"],
             "score_seguridad": row["score_seguridad"],
+            "score_seguridad_comuna": row["score_seguridad_comuna"],
+            "delta_seguridad_stop": row["delta_seguridad_stop"],
+            "stop_nivel_relativo": row["stop_nivel_relativo"],
+            "stop_robos_violencia_12m": row["stop_robos_violencia_12m"],
+            "stop_lesiones_12m": row["stop_lesiones_12m"],
+            "stop_robos_fuerza_12m": row["stop_robos_fuerza_12m"],
+            "stop_hurtos_12m": row["stop_hurtos_12m"],
+            "cuadrante_nombre": row["cuadrante_nombre"],
+            "comisaria_nombre": row["comisaria_nombre"],
             "score_enusc": row["score_enusc"],
             "score_gravedad_cead": row["score_gravedad_cead"],
             "enusc_vhdv_pct": row["enusc_vhdv_pct"],
@@ -1298,6 +1496,12 @@ def main() -> None:
             "score_enusc": sec["score_enusc"],
             "score_gravedad_cead": sec["score_gravedad_cead"],
             "score_seguridad": sec["score_seguridad"],
+            "seguridad_micro_min": round(float(grp["score_seguridad"].min()), 1),
+            "seguridad_micro_max": round(float(grp["score_seguridad"].max()), 1),
+            "stop_robos_violencia_12m": int(grp["stop_robos_violencia_12m"].sum()),
+            "stop_lesiones_12m": int(grp["stop_lesiones_12m"].sum()),
+            "stop_robos_fuerza_12m": int(grp["stop_robos_fuerza_12m"].sum()),
+            "stop_hurtos_12m": int(grp["stop_hurtos_12m"].sum()),
             "score_transporte": round(float(grp["score_transporte"].mean()), 1),
             "score_calidad_colegios": round(float(grp["score_calidad_colegios"].mean()), 1),
             "score_acceso_colegios": round(float(grp["score_acceso_colegios"].mean()), 1),
@@ -1380,10 +1584,12 @@ def main() -> None:
             "farmacias": len(farmacias),
             "parques": len(parques),
             "paraderos_bus_indexados": int(len(bus_xy)),
+            "cuadrantes_rm": n_cuadrantes_rm,
         },
         "file_sizes_bytes": sizes,
         "cead_periodo": cead_period,
         "enusc_periodo": enusc_period,
+        "stop_periodo": stop_periodo,
         "paes_periodo": "2026",
         "sned_periodo": "2026-2027",
         "calidad_escolar_calibracion": {
@@ -1398,6 +1604,8 @@ def main() -> None:
             "limites_comunales": "caracena/chile-geojson (base BCN / IDE Chile)",
             "seguridad_enusc": f"INE — ENUSC {enusc_period} Estimación de Áreas Pequeñas (SAE), % hogares victimizados por delitos violentos",
             "seguridad_cead": f"CEAD Subsecretaría de Prevención del Delito ({cead_period}) vía bastianolea/delincuencia_chile + proyecciones población INE",
+            "seguridad_stop": f"Carabineros de Chile — S.T.O.P. ({stop_periodo}), hexágonos oficiales de 600 m (robos con violencia, lesiones, robos con fuerza y hurtos)",
+            "plan_cuadrante": "Geoportal IDE Chile — Plan Cuadrante de Carabineros RM (325 cuadrantes oficiales)",
             "salud": "DEIS / MINSAL — Establecimientos de Salud Vigentes (datos.gob.cl)",
             "educacion": "MINEDUC — Directorio Oficial de Establecimientos Educacionales 2026",
             "calidad_escolar": "MINEDUC Datos Abiertos — PAES 2026 (Inscritos y Puntajes) + SNED 2026-2027 (EFECTIVR basado en SIMCE y Excelencia Académica)",
@@ -1405,7 +1613,7 @@ def main() -> None:
             "transporte_y_servicios": "OpenStreetMap (Overpass API) — Metro (con 17 combinaciones), paraderos bus, supermercados, farmacias y parques",
         },
         "formulas_scores": {
-            "score_seguridad": "65% score_enusc (inverso lineal P5-P95 de enusc_vhdv_pct) + 35% score_gravedad_cead (inverso log1p P5-P95 de 10*homicidios_100k + lesiones_graves_100k), rango [12, 96]",
+            "score_seguridad": "Comuna: 65% score_enusc + 35% score_gravedad_cead ([12, 96]). Micro: ancla comunal + modulación intra-comunal STOP 12m acotada ±15 pts (z-score de log1p(2*RV + 1.5*Les + RF), media 0 por comuna; hurtos solo referencia), rango [5, 98]",
             "score_transporte": "45% exp(-metro_dist_m/1800) + 25% exp(-metro_comb_dist_m/2400) + 10% (metro_1km + metro_comb_1km)/3 + 20% paraderos_500m/12",
             "score_calidad_colegios": "PAES 2026 + SNED 2026-2027 (EFECTIVR calibrado linealmente a escala PAES, [440, 860] -> [5, 100]); por hexágono en 2 km (o 3 más cercanos): 55% top-3 calidad + 45% promedio ponderado por distancia, con factor decaimiento si dist mín > 1,5 km",
             "score_educacion": "80% score_colegios (80% score_calidad_colegios + 20% score_acceso_colegios en 2 km) + 20% score_parvularia (40% dist jardín + 35% jardines 1 km + 25% salas cuna 1 km)",
