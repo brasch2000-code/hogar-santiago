@@ -596,7 +596,24 @@ def mode_rest() -> int:
     return 0
 
 
+def load_env_file(path: Path) -> None:
+    if not path.is_file():
+        return
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
+            val = val[1:-1]
+        if key and val:
+            os.environ.setdefault(key, val)
+
+
 def main() -> int:
+    load_env_file(ROOT / "pipeline" / ".env")
     parser = argparse.ArgumentParser(description="Carga datasets del Gran Santiago en Supabase / PostGIS.")
     parser.add_argument(
         "--mode",

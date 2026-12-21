@@ -47,7 +47,7 @@ python d:\Hogar\pipeline\src\03_validate.py
 
 # Exportar lotes SQL y cargar datos territoriales en Supabase / PostGIS
 python d:\Hogar\pipeline\src\04_load_supabase.py --mode export-sql
-# Requiere: pip install psycopg[binary] y SUPABASE_DB_URL en entorno o pipeline/.env
+# Requiere SUPABASE_DB_URL en entorno o en pipeline/.env (psycopg[binary] ya instalado)
 python d:\Hogar\pipeline\src\04_load_supabase.py --mode db
 
 # Levantar la app web (predev ejecuta automáticamente scripts/sync-data.mjs)
@@ -184,7 +184,7 @@ d:\Hogar\
 2. **Esquema + RLS + RPC aplicados:** `pipeline/sql/001_postgis_schema.sql` aplicado como migración `init_postgis_schema` (`6` tablas con RLS habilitado y `get_advisors(security)` limpio).
 3. **Web integrada con fallback local:** `AuthModal`, `PreferencesPanel` (Mis perfiles guardados), `HogarExplorer` (sync automático al iniciar sesión) y `cloudStorage.ts` listos.
 4. **Pendiente único para poblar tablas territoriales en PostGIS:**
-   * Instalar `pip install psycopg[binary]` y configurar `SUPABASE_DB_URL` (desde Supabase Dashboard → **Connect**) en el entorno o `pipeline/.env`.
+   * Pegar la URI **Session pooler** (`SUPABASE_DB_URL=...`, desde Supabase Dashboard → **Connect**) en `pipeline/.env` (ya creado e ignorado por Git; `psycopg[binary]` ya instalado y `04_load_supabase.py` auto-carga `.env`).
    * Ejecutar `python d:\Hogar\pipeline\src\04_load_supabase.py --mode db` (los 25 lotes SQL ya están generados en `pipeline/data/raw/supabase_sql/`).
    * Verificar conteos (`37` comunas, `2.533` hexágonos, `2.570` `zone_prices`, `8.530` `pois`) y probar `SELECT * FROM public.find_nearest_hexagon(-70.6095, -33.4216);`.
 5. **Siguiente paso opcional:** Desplegar `d:\Hogar\web` en **Vercel** configurando `NEXT_PUBLIC_SUPABASE_URL` y `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`.
