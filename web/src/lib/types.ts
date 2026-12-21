@@ -1,0 +1,232 @@
+export type Operacion = "arriendo" | "venta";
+export type Tipologia = "depto" | "casa";
+
+export type WeightKey =
+  | "precio"
+  | "seguridad"
+  | "transporte"
+  | "educacion"
+  | "salud"
+  | "servicios";
+
+export type HeatmapMetric =
+  | "score_total"
+  | "score_precio"
+  | "score_seguridad"
+  | "score_transporte"
+  | "score_educacion"
+  | "score_salud"
+  | "score_servicios";
+
+export type ScaleMode = "auto" | "comunas" | "micro";
+export type EffectiveScale = "comunas" | "micro";
+
+export interface ComunaProps {
+  cod_comuna: number;
+  comuna: string;
+  provincia: string;
+  area_km2: number;
+  lon: number;
+  lat: number;
+  poblacion: number | null;
+  cead_periodo: string;
+  enusc_periodo: string;
+  enusc_vhdv_pct: number;
+  delitos_total: number;
+  delitos_dmcs: number;
+  delitos_tasa_100k: number;
+  dmcs_tasa_100k: number;
+  violencia_tasa_100k: number;
+  homicidios_tasa_100k: number;
+  lesiones_graves_tasa_100k: number;
+  score_enusc: number;
+  score_gravedad_cead: number;
+  score_seguridad: number;
+  score_transporte: number;
+  score_educacion: number;
+  score_salud: number;
+  score_servicios: number;
+  metro_dist_mediana_m: number;
+  estaciones_metro_total: number;
+  colegios_total: number;
+  salud_total: number;
+  supermercados_total: number;
+  farmacias_total: number;
+  parques_total: number;
+  hex_count: number;
+  venta_uf_m2_depto: number;
+  venta_uf_m2_casa: number;
+  arriendo_clp_m2_depto: number;
+  arriendo_clp_m2_casa: number;
+  es_precio_referencial: boolean;
+}
+
+export interface HexagonProps {
+  hex_id: string;
+  cod_comuna: number;
+  comuna: string;
+  lon: number;
+  lat: number;
+  metro_dist_m: number;
+  metro_cercano: string;
+  metro_cercano_comb: boolean;
+  metro_1km: number;
+  metro_comb_dist_m: number;
+  metro_comb_cercano: string;
+  metro_comb_1km: number;
+  paraderos_500m: number;
+  colegios_1km: number;
+  colegios_pagados_1km: number;
+  colegios_subv_1km: number;
+  colegios_mun_1km: number;
+  salud_dist_m: number;
+  salud_cercano: string;
+  salud_1500m: number;
+  urgencia_2km: number;
+  supermercados_1km: number;
+  farmacias_1km: number;
+  parques_1km: number;
+  score_transporte: number;
+  score_educacion: number;
+  score_salud: number;
+  score_servicios: number;
+  score_seguridad: number;
+  score_enusc: number;
+  score_gravedad_cead: number;
+  enusc_vhdv_pct: number;
+  homicidios_tasa_100k: number;
+  lesiones_graves_tasa_100k: number;
+  dmcs_tasa_100k: number;
+  factor_micro_precio: number;
+  venta_uf_m2_depto: number;
+  venta_uf_m2_casa: number;
+  arriendo_clp_m2_depto: number;
+  arriendo_clp_m2_casa: number;
+}
+
+export interface GeoJSONFeature<P> {
+  type: "Feature";
+  geometry: {
+    type: string;
+    coordinates: unknown;
+  };
+  properties: P;
+}
+
+export interface GeoJSONCollection<P> {
+  type: "FeatureCollection";
+  features: GeoJSONFeature<P>[];
+}
+
+export interface MetroPoiProps {
+  id: string;
+  nombre: string;
+  cod_comuna: number;
+  wheelchair: boolean;
+  es_combinacion: boolean;
+  lineas_comb: string;
+  num_lineas: number;
+}
+
+export interface SaludPoiProps {
+  id: string;
+  nombre: string;
+  categoria: "hospital_clinica" | "urgencia_sapu_sar" | "cesfam_consultorio";
+  subcategoria: string;
+  urgencia: boolean;
+  sistema: string;
+  cod_comuna: number;
+}
+
+export interface EducacionPoiProps {
+  id: string;
+  nombre: string;
+  categoria: "colegio";
+  subcategoria: string;
+  depe_code: number;
+  matricula: number;
+  pago_mensual: string;
+  cod_comuna: number;
+}
+
+export interface ServicioPoiProps {
+  id: string;
+  nombre: string;
+  categoria: "supermercado" | "farmacia" | "parque";
+  subcategoria: string;
+  cod_comuna: number;
+}
+
+export interface DatasetMetadata {
+  generated_at_utc: string;
+  region: string;
+  hex_radius_m: number;
+  counts: {
+    comunas: number;
+    hexagons: number;
+    metro: number;
+    metro_combinaciones: number;
+    salud: number;
+    educacion: number;
+    supermercados: number;
+    farmacias: number;
+    parques: number;
+    paraderos_bus_indexados: number;
+  };
+  cead_periodo: string;
+  enusc_periodo: string;
+  precios_referencia: {
+    uf_clp_referencia: number;
+    fecha_actualizacion: string;
+    es_estimado_referencial: boolean;
+    metodologia: string;
+  };
+}
+
+export interface SearchPreferences {
+  operacion: Operacion;
+  tipologia: Tipologia;
+  presupuestoMax: number;
+  superficieM2: number;
+  soloEnPresupuesto: boolean;
+  pesos: Record<WeightKey, number>;
+}
+
+export interface LayerVisibility {
+  metro: boolean;
+  salud: boolean;
+  educacion: boolean;
+  servicios: boolean;
+  radios: boolean;
+}
+
+export type SelectedZone =
+  | { kind: "comuna"; id: number; props: ComunaProps }
+  | { kind: "micro"; id: string; props: HexagonProps };
+
+export interface EvaluatedZone {
+  precioM2: number;
+  precioTotalEstimado: number;
+  calzaPresupuesto: boolean;
+  diffPresupuestoPct: number;
+  scorePrecio: number;
+  scoreTotal: number;
+  metricMap: Record<HeatmapMetric, number>;
+}
+
+export interface FocusTarget {
+  lon: number;
+  lat: number;
+  zoom: number;
+  nonce: number;
+}
+
+export interface LoadedDatasets {
+  comunas: GeoJSONCollection<ComunaProps>;
+  hexagons: GeoJSONCollection<HexagonProps>;
+  metro: GeoJSONCollection<MetroPoiProps>;
+  salud: GeoJSONCollection<SaludPoiProps>;
+  educacion: GeoJSONCollection<EducacionPoiProps>;
+  servicios: GeoJSONCollection<ServicioPoiProps>;
+  metadata: DatasetMetadata;
+}

@@ -1,0 +1,781 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import * as maplibregl from "maplibre-gl";
+import type { GeoJSONSource, Map as MapLibreMap } from "maplibre-gl";
+import {
+  METRIC_LABELS,
+  formatCLP,
+  formatMeters,
+  formatUF,
+  makeCirclePolygon,
+} from "@/lib/scoring";
+import type {
+  ComunaProps,
+  EffectiveScale,
+  EvaluatedZone,
+  FocusTarget,
+  HeatmapMetric,
+  HexagonProps,
+  LayerVisibility,
+  LoadedDatasets,
+  ScaleMode,
+  SearchPreferences,
+  SelectedZone,
+} from "@/lib/types";
+
+export const ZOOM_THRESHOLD = 11.8;
+
+const CARTO_POSITRON_STYLE =
+  "https://basemaps.cartocdn.com/gl/positron-gl-style/style.json";
+
+const OSM_FALLBACK_STYLE: maplibregl.StyleSpecification = {
+  version: 8,
+  sources: {
+    osm: {
+      type: "raster",
+      tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+      tileSize: 256,
+      attribution: "© OpenStreetMap contributors",
+    },
+  },
+  layers: [{ id: "osm-tiles", type: "raster", source: "osm" }],
+};
+
+interface SantiagoMapProps {
+  datasets: LoadedDatasets;
+  comunaEvalMap: Map<number, EvaluatedZone>;
+  hexEvalMap: Map<string, EvaluatedZone>;
+  prefs: SearchPreferences;
+  heatmapMetric: HeatmapMetric;
+  scaleMode: ScaleMode;
+  layers: LayerVisibility;
+  selected: SelectedZone | null;
+  focusTarget: FocusTarget | null;
+  onEffectiveScaleChange: (scale: EffectiveScale, zoom: number) => void;
+  onSelectComuna: (props: ComunaProps) => void;
+  onSelectHex: (props: HexagonProps) => void;
+}
+
+function buildFillColorExpr(): maplibregl.ExpressionSpecification {
+  return [
+    "interpolate",
+    ["linear"],
+    ["coalesce", ["feature-state", "metricValue"], 50],
+    15,
+    "#dc2626",
+    38,
+    "#f97316",
+    58,
+    "#eab308",
+    76,
+    "#10b981",
+    92,
+    "#047857",
+  ];
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+export function SantiagoMap({
+  datasets,
+  comunaEvalMap,
+  hexEvalMap,
+  prefs,
+  heatmapMetric,
+  scaleMode,
+  layers,
+  selected,
+  focusTarget,
+  onEffectiveScaleChange,
+  onSelectComuna,
+  onSelectHex,
+}: SantiagoMapProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<MapLibreMap | null>(null);
+  const popupRef = useRef<maplibregl.Popup | null>(null);
+  const [mapReady, setMapReady] = useState(false);
+
+  // Refs for latest state inside MapLibre event handlers
+  const comunaEvalRef = useRef(comunaEvalMap);
+  const hexEvalRef = useRef(hexEvalMap);
+  const prefsRef = useRef(prefs);
+  const metricRef = useRef(heatmapMetric);
+  const scaleModeRef = useRef(scaleMode);
+  const onScaleChangeRef = useRef(onEffectiveScaleChange);
+  const onSelectComunaRef = useRef(onSelectComuna);
+  const onSelectHexRef = useRef(onSelectHex);
+  const datasetsRef = useRef(datasets);
+
+  useEffect(() => {
+    comunaEvalRef.current = comunaEvalMap;
+    hexEvalRef.current = hexEvalMap;
+    prefsRef.current = prefs;
+    metricRef.current = heatmapMetric;
+    scaleModeRef.current = scaleMode;
+    onScaleChangeRef.current = onEffectiveScaleChange;
+    onSelectComunaRef.current = onSelectComuna;
+    onSelectHexRef.current = onSelectHex;
+    datasetsRef.current = datasets;
+  });
+
+  // Lookup maps for click events (MapLibre serializes feature props)
+  const comunaByIdRef = useRef<Map<number, ComunaProps>>(new Map());
+  const hexByIdRef = useRef<Map<string, HexagonProps>>(new Map());
+
+  useEffect(() => {
+    const cm = new Map<number, ComunaProps>();
+    for (const f of datasets.comunas.features) {
+      cm.set(f.properties.cod_comuna, f.properties);
+    }
+    comunaByIdRef.current = cm;
+
+    const hm = new Map<string, HexagonProps>();
+    for (const f of datasets.hexagons.features) {
+      hm.set(f.properties.hex_id, f.properties);
+    }
+    hexByIdRef.current = hm;
+  }, [datasets]);
+
+  const applyDataAndLayers = (map: MapLibreMap, ds: LoadedDatasets) => {
+    if (map.getSource("comunas")) return;
+
+    map.addSource("comunas", {
+      type: "geojson",
+      data: ds.comunas as unknown as GeoJSON.FeatureCollection,
+      promoteId: "cod_comuna",
+    });
+
+    map.addSource("hexagons", {
+      type: "geojson",
+      data: ds.hexagons as unknown as GeoJSON.FeatureCollection,
+      promoteId: "hex_id",
+    });
+
+    map.addSource("pois-metro", {
+      type: "geojson",
+      data: ds.metro as unknown as GeoJSON.FeatureCollection,
+    });
+
+    map.addSource("pois-salud", {
+      type: "geojson",
+      data: ds.salud as unknown as GeoJSON.FeatureCollection,
+    });
+
+    map.addSource("pois-educacion", {
+      type: "geojson",
+      data: ds.educacion as unknown as GeoJSON.FeatureCollection,
+    });
+
+    map.addSource("pois-servicios", {
+      type: "geojson",
+      data: ds.servicios as unknown as GeoJSON.FeatureCollection,
+    });
+
+    map.addSource("selection-rings", {
+      type: "geojson",
+      data: { type: "FeatureCollection", features: [] },
+    });
+
+    const colorExpr = buildFillColorExpr();
+
+    // Comuna fill (macro)
+    map.addLayer({
+      id: "comunas-fill",
+      type: "fill",
+      source: "comunas",
+      paint: {
+        "fill-color": colorExpr,
+        "fill-opacity": [
+          "case",
+          ["boolean", ["feature-state", "dimmed"], false],
+          0.1,
+          0.55,
+        ],
+      },
+    });
+
+    // Hexagon fill (micro)
+    map.addLayer({
+      id: "hexagons-fill",
+      type: "fill",
+      source: "hexagons",
+      layout: { visibility: "none" },
+      paint: {
+        "fill-color": colorExpr,
+        "fill-opacity": [
+          "case",
+          ["boolean", ["feature-state", "dimmed"], false],
+          0.1,
+          0.62,
+        ],
+      },
+    });
+
+    // Subtle hex borders
+    map.addLayer({
+      id: "hexagons-line",
+      type: "line",
+      source: "hexagons",
+      layout: { visibility: "none" },
+      paint: {
+        "line-color": [
+          "case",
+          ["boolean", ["feature-state", "selected"], false],
+          "#0f172a",
+          "rgba(15, 23, 42, 0.16)",
+        ],
+        "line-width": [
+          "case",
+          ["boolean", ["feature-state", "selected"], false],
+          2.6,
+          0.5,
+        ],
+      },
+    });
+
+    // Comuna boundary lines (solid in macro, dashed orientation in micro)
+    map.addLayer({
+      id: "comunas-line",
+      type: "line",
+      source: "comunas",
+      paint: {
+        "line-color": [
+          "case",
+          ["boolean", ["feature-state", "selected"], false],
+          "#0f172a",
+          "rgba(30, 41, 59, 0.55)",
+        ],
+        "line-width": [
+          "case",
+          ["boolean", ["feature-state", "selected"], false],
+          2.8,
+          1.2,
+        ],
+      },
+    });
+
+    // Comuna labels in macro mode
+    map.addLayer({
+      id: "comunas-label",
+      type: "symbol",
+      source: "comunas",
+      layout: {
+        "text-field": ["get", "comuna"],
+        "text-size": 10.5,
+        "text-anchor": "center",
+        "text-max-width": 8,
+      },
+      paint: {
+        "text-color": "#0f172a",
+        "text-halo-color": "rgba(255,255,255,0.92)",
+        "text-halo-width": 1.6,
+      },
+    });
+
+    // Selection 500m / 1km rings
+    map.addLayer({
+      id: "selection-rings-fill",
+      type: "fill",
+      source: "selection-rings",
+      filter: ["==", ["geometry-type"], "Polygon"],
+      paint: {
+        "fill-color": ["match", ["get", "kind"], "r500", "#0f172a", "#475569"],
+        "fill-opacity": ["match", ["get", "kind"], "r500", 0.06, 0.03],
+      },
+    });
+
+    map.addLayer({
+      id: "selection-rings-line",
+      type: "line",
+      source: "selection-rings",
+      filter: ["==", ["geometry-type"], "Polygon"],
+      paint: {
+        "line-color": ["match", ["get", "kind"], "r500", "#0f172a", "#334155"],
+        "line-width": ["match", ["get", "kind"], "r500", 2, 1.4],
+        "line-dasharray": [4, 3],
+      },
+    });
+
+    // POIs: Servicios
+    map.addLayer({
+      id: "pois-servicios-circle",
+      type: "circle",
+      source: "pois-servicios",
+      layout: { visibility: "none" },
+      paint: {
+        "circle-radius": ["interpolate", ["linear"], ["zoom"], 10, 2.5, 14, 4.5],
+        "circle-color": [
+          "match",
+          ["get", "categoria"],
+          "supermercado",
+          "#059669",
+          "farmacia",
+          "#0d9488",
+          "parque",
+          "#22c55e",
+          "#64748b",
+        ],
+        "circle-stroke-color": "#ffffff",
+        "circle-stroke-width": 0.9,
+        "circle-opacity": 0.88,
+      },
+    });
+
+    // POIs: Educación
+    map.addLayer({
+      id: "pois-educacion-circle",
+      type: "circle",
+      source: "pois-educacion",
+      layout: { visibility: "none" },
+      paint: {
+        "circle-radius": ["interpolate", ["linear"], ["zoom"], 10, 2.3, 14, 4.2],
+        "circle-color": "#4f46e5",
+        "circle-stroke-color": "#ffffff",
+        "circle-stroke-width": 0.8,
+        "circle-opacity": 0.82,
+      },
+    });
+
+    // POIs: Salud
+    map.addLayer({
+      id: "pois-salud-circle",
+      type: "circle",
+      source: "pois-salud",
+      layout: { visibility: "none" },
+      paint: {
+        "circle-radius": [
+          "match",
+          ["get", "categoria"],
+          "hospital_clinica",
+          6,
+          "urgencia_sapu_sar",
+          4.5,
+          3.4,
+        ],
+        "circle-color": [
+          "match",
+          ["get", "categoria"],
+          "hospital_clinica",
+          "#0369a1",
+          "urgencia_sapu_sar",
+          "#0284c7",
+          "#38bdf8",
+        ],
+        "circle-stroke-color": "#ffffff",
+        "circle-stroke-width": 1.1,
+      },
+    });
+
+    // POIs: Metro regular
+    map.addLayer({
+      id: "pois-metro-regular",
+      type: "circle",
+      source: "pois-metro",
+      filter: ["!=", ["get", "es_combinacion"], true],
+      paint: {
+        "circle-radius": ["interpolate", ["linear"], ["zoom"], 10, 3.2, 13, 4.8, 15, 6],
+        "circle-color": "#e11d48",
+        "circle-stroke-color": "#ffffff",
+        "circle-stroke-width": 1.4,
+      },
+    });
+
+    // POIs: 17 Combinaciones Metro (amber double-ring badge)
+    map.addLayer({
+      id: "pois-metro-comb-halo",
+      type: "circle",
+      source: "pois-metro",
+      filter: ["==", ["get", "es_combinacion"], true],
+      paint: {
+        "circle-radius": ["interpolate", ["linear"], ["zoom"], 10, 7, 13, 9.5, 15, 11.5],
+        "circle-color": "rgba(245, 158, 11, 0.25)",
+        "circle-stroke-color": "#0f172a",
+        "circle-stroke-width": 1.5,
+      },
+    });
+
+    map.addLayer({
+      id: "pois-metro-comb",
+      type: "circle",
+      source: "pois-metro",
+      filter: ["==", ["get", "es_combinacion"], true],
+      paint: {
+        "circle-radius": ["interpolate", ["linear"], ["zoom"], 10, 4.5, 13, 6.5, 15, 7.5],
+        "circle-color": "#f59e0b",
+        "circle-stroke-color": "#0f172a",
+        "circle-stroke-width": 1.4,
+      },
+    });
+
+    // Labels for Metro combinations at zoom >= 12.2
+    map.addLayer({
+      id: "pois-metro-comb-label",
+      type: "symbol",
+      source: "pois-metro",
+      filter: ["==", ["get", "es_combinacion"], true],
+      minzoom: 12.0,
+      layout: {
+        "text-field": ["concat", ["get", "nombre"], " (", ["get", "lineas_comb"], ")"],
+        "text-size": 10.5,
+        "text-offset": [0, 1.25],
+        "text-anchor": "top",
+      },
+      paint: {
+        "text-color": "#0f172a",
+        "text-halo-color": "rgba(255,255,255,0.95)",
+        "text-halo-width": 1.8,
+      },
+    });
+
+    // Center marker for selected zone
+    map.addLayer({
+      id: "selection-center",
+      type: "circle",
+      source: "selection-rings",
+      filter: ["==", ["geometry-type"], "Point"],
+      paint: {
+        "circle-radius": 6,
+        "circle-color": "#0f172a",
+        "circle-stroke-color": "#ffffff",
+        "circle-stroke-width": 2.2,
+      },
+    });
+
+    // Click & Hover handlers
+    const showZonePopup = (
+      e: maplibregl.MapLayerMouseEvent,
+      title: string,
+      subtitle: string,
+      ev: EvaluatedZone
+    ) => {
+      const m = metricRef.current;
+      const p = prefsRef.current;
+      const priceText =
+        p.operacion === "arriendo"
+          ? `${formatCLP(ev.precioTotalEstimado)}/mes`
+          : formatUF(ev.precioTotalEstimado);
+      const html = `
+        <div style="min-width:165px">
+          <div style="font-weight:700;color:#0f172a">${escapeHtml(title)}</div>
+          ${subtitle ? `<div style="font-size:11px;color:#475569;margin-bottom:3px">${escapeHtml(subtitle)}</div>` : ""}
+          <div style="display:flex;justify-content:space-between;gap:10px;margin-top:2px">
+            <span style="color:#64748b">Puntaje total</span>
+            <strong style="font-family:monospace">${ev.scoreTotal.toFixed(1)}</strong>
+          </div>
+          ${
+            m !== "score_total"
+              ? `<div style="display:flex;justify-content:space-between;gap:10px">
+                   <span style="color:#64748b">${escapeHtml(METRIC_LABELS[m].split(" (")[0])}</span>
+                   <strong style="font-family:monospace">${ev.metricMap[m].toFixed(1)}</strong>
+                 </div>`
+              : ""
+          }
+          <div style="display:flex;justify-content:space-between;gap:10px">
+            <span style="color:#64748b">Est. ${p.superficieM2} m²</span>
+            <strong>${escapeHtml(priceText)}</strong>
+          </div>
+        </div>
+      `;
+      popupRef.current?.setLngLat(e.lngLat).setHTML(html).addTo(map);
+    };
+
+    const showPoiPopup = (e: maplibregl.MapLayerMouseEvent, title: string, detail: string) => {
+      const html = `
+        <div>
+          <div style="font-weight:700;color:#0f172a">${escapeHtml(title)}</div>
+          <div style="font-size:11px;color:#475569">${escapeHtml(detail)}</div>
+        </div>
+      `;
+      popupRef.current?.setLngLat(e.lngLat).setHTML(html).addTo(map);
+    };
+
+    map.on("click", "comunas-fill", (e) => {
+      const feat = e.features?.[0];
+      if (!feat) return;
+      const cod = Number(feat.properties?.cod_comuna);
+      const props = comunaByIdRef.current.get(cod);
+      if (props) onSelectComunaRef.current(props);
+    });
+
+    map.on("click", "hexagons-fill", (e) => {
+      const feat = e.features?.[0];
+      if (!feat) return;
+      const hid = String(feat.properties?.hex_id);
+      const props = hexByIdRef.current.get(hid);
+      if (props) onSelectHexRef.current(props);
+    });
+
+    map.on("mousemove", "comunas-fill", (e) => {
+      map.getCanvas().style.cursor = "pointer";
+      const feat = e.features?.[0];
+      if (!feat) return;
+      const cod = Number(feat.properties?.cod_comuna);
+      const props = comunaByIdRef.current.get(cod);
+      const ev = comunaEvalRef.current.get(cod);
+      if (props && ev) {
+        showZonePopup(e, props.comuna, `Comuna · ${props.hex_count} micro-zonas`, ev);
+      }
+    });
+
+    map.on("mouseleave", "comunas-fill", () => {
+      map.getCanvas().style.cursor = "";
+      popupRef.current?.remove();
+    });
+
+    map.on("mousemove", "hexagons-fill", (e) => {
+      map.getCanvas().style.cursor = "pointer";
+      const feat = e.features?.[0];
+      if (!feat) return;
+      const hid = String(feat.properties?.hex_id);
+      const props = hexByIdRef.current.get(hid);
+      const ev = hexEvalRef.current.get(hid);
+      if (props && ev) {
+        const sub = `Metro ${props.metro_cercano} (${formatMeters(props.metro_dist_m)})${
+          props.metro_cercano_comb ? " · Comb." : ""
+        }`;
+        showZonePopup(e, props.comuna, sub, ev);
+      }
+    });
+
+    map.on("mouseleave", "hexagons-fill", () => {
+      map.getCanvas().style.cursor = "";
+      popupRef.current?.remove();
+    });
+
+    const poiHandlers: Array<[string, (p: Record<string, unknown>) => [string, string]]> = [
+      [
+        "pois-metro-comb",
+        (p) => [`Metro ${String(p.nombre)}`, `Combinación ${String(p.lineas_comb || "")}`],
+      ],
+      ["pois-metro-regular", (p) => [`Metro ${String(p.nombre)}`, "Estación de 1 línea"]],
+      [
+        "pois-salud-circle",
+        (p) => [String(p.nombre), String(p.subcategoria || p.categoria || "Salud")],
+      ],
+      [
+        "pois-educacion-circle",
+        (p) => [String(p.nombre), `Colegio · ${String(p.subcategoria || "")}`],
+      ],
+      [
+        "pois-servicios-circle",
+        (p) => [String(p.nombre), String(p.categoria || "Servicio")],
+      ],
+    ];
+
+    for (const [layerId, fmt] of poiHandlers) {
+      map.on("mousemove", layerId, (e) => {
+        map.getCanvas().style.cursor = "pointer";
+        const feat = e.features?.[0];
+        if (!feat || !feat.properties) return;
+        const [t, d] = fmt(feat.properties as Record<string, unknown>);
+        showPoiPopup(e, t, d);
+      });
+      map.on("mouseleave", layerId, () => {
+        map.getCanvas().style.cursor = "";
+        popupRef.current?.remove();
+      });
+    }
+  };
+
+  // Initialize MapLibre once
+  useEffect(() => {
+    if (!containerRef.current || mapRef.current) return;
+
+    maplibregl.setWorkerUrl("/maplibre-gl-worker.mjs");
+
+    const map = new maplibregl.Map({
+      container: containerRef.current,
+      style: CARTO_POSITRON_STYLE,
+      center: [-70.648, -33.448],
+      zoom: 10.8,
+      minZoom: 9.5,
+      maxZoom: 16.5,
+      attributionControl: { compact: true },
+    });
+
+    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
+    popupRef.current = new maplibregl.Popup({
+      closeButton: false,
+      closeOnClick: false,
+      className: "hogar-popup",
+      offset: 12,
+    });
+
+    let switchedFallback = false;
+    const handleStyleError = (ev: maplibregl.ErrorEvent) => {
+      if (!switchedFallback && !map.isStyleLoaded() && ev?.error) {
+        const msg = String((ev.error as Error)?.message ?? ev.error ?? "");
+        if (!msg.toLowerCase().includes("worker")) {
+          switchedFallback = true;
+          map.setStyle(OSM_FALLBACK_STYLE);
+        }
+      }
+    };
+    map.on("error", handleStyleError);
+
+    const handleZoom = () => {
+      const z = map.getZoom();
+      const mode = scaleModeRef.current;
+      const eff: EffectiveScale =
+        mode === "comunas" ? "comunas" : mode === "micro" ? "micro" : z >= ZOOM_THRESHOLD ? "micro" : "comunas";
+      onScaleChangeRef.current(eff, z);
+    };
+
+    map.on("load", () => {
+      applyDataAndLayers(map, datasetsRef.current);
+      setMapReady(true);
+      handleZoom();
+    });
+
+    map.on("style.load", () => {
+      if (switchedFallback && !map.getSource("comunas")) {
+        applyDataAndLayers(map, datasetsRef.current);
+        setMapReady(true);
+        handleZoom();
+      }
+    });
+
+    map.on("zoom", handleZoom);
+    mapRef.current = map;
+
+    return () => {
+      popupRef.current?.remove();
+      map.remove();
+      mapRef.current = null;
+      setMapReady(false);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Sync effective scale visibility whenever zoom or scaleMode changes
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady || !map.getLayer("comunas-fill")) return;
+
+    const applyVisibility = () => {
+      const z = map.getZoom();
+      const eff: EffectiveScale =
+        scaleMode === "comunas"
+          ? "comunas"
+          : scaleMode === "micro"
+          ? "micro"
+          : z >= ZOOM_THRESHOLD
+          ? "micro"
+          : "comunas";
+      onScaleChangeRef.current(eff, z);
+
+      map.setLayoutProperty("comunas-fill", "visibility", eff === "comunas" ? "visible" : "none");
+      map.setLayoutProperty("comunas-label", "visibility", eff === "comunas" ? "visible" : "none");
+      map.setLayoutProperty("hexagons-fill", "visibility", eff === "micro" ? "visible" : "none");
+      map.setLayoutProperty("hexagons-line", "visibility", eff === "micro" ? "visible" : "none");
+
+      if (eff === "micro") {
+        map.setPaintProperty("comunas-line", "line-dasharray", [4, 2]);
+      } else {
+        map.setPaintProperty("comunas-line", "line-dasharray", [1, 0]);
+      }
+    };
+
+    applyVisibility();
+    map.on("zoomend", applyVisibility);
+    return () => {
+      map.off("zoomend", applyVisibility);
+    };
+  }, [mapReady, scaleMode]);
+
+  // Update feature-state for comunas & hexagons on preferences/metric/selection change
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady || !map.getSource("comunas")) return;
+
+    for (const [cod, ev] of comunaEvalMap.entries()) {
+      map.setFeatureState(
+        { source: "comunas", id: cod },
+        {
+          metricValue: ev.metricMap[heatmapMetric],
+          dimmed: prefs.soloEnPresupuesto && !ev.calzaPresupuesto,
+          selected: selected?.kind === "comuna" && selected.id === cod,
+        }
+      );
+    }
+
+    for (const [hid, ev] of hexEvalMap.entries()) {
+      map.setFeatureState(
+        { source: "hexagons", id: hid },
+        {
+          metricValue: ev.metricMap[heatmapMetric],
+          dimmed: prefs.soloEnPresupuesto && !ev.calzaPresupuesto,
+          selected: selected?.kind === "micro" && selected.id === hid,
+        }
+      );
+    }
+  }, [mapReady, comunaEvalMap, hexEvalMap, heatmapMetric, prefs.soloEnPresupuesto, selected]);
+
+  // Sync toggleable POI layers
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady || !map.getLayer("pois-metro-regular")) return;
+
+    const metroVis = layers.metro ? "visible" : "none";
+    map.setLayoutProperty("pois-metro-regular", "visibility", metroVis);
+    map.setLayoutProperty("pois-metro-comb", "visibility", metroVis);
+    map.setLayoutProperty("pois-metro-comb-halo", "visibility", metroVis);
+    map.setLayoutProperty("pois-metro-comb-label", "visibility", metroVis);
+    map.setLayoutProperty("pois-salud-circle", "visibility", layers.salud ? "visible" : "none");
+    map.setLayoutProperty("pois-educacion-circle", "visibility", layers.educacion ? "visible" : "none");
+    map.setLayoutProperty("pois-servicios-circle", "visibility", layers.servicios ? "visible" : "none");
+  }, [mapReady, layers]);
+
+  // Sync selection rings (500 m & 1 km)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    const src = map.getSource("selection-rings") as GeoJSONSource | undefined;
+    if (!src) return;
+
+    if (!selected || !layers.radios) {
+      src.setData({ type: "FeatureCollection", features: [] });
+      return;
+    }
+
+    const { lon, lat } = selected.props;
+    const features: GeoJSON.Feature[] = [
+      {
+        type: "Feature",
+        properties: { kind: "r1000" },
+        geometry: { type: "Polygon", coordinates: [makeCirclePolygon(lon, lat, 1000)] },
+      },
+      {
+        type: "Feature",
+        properties: { kind: "r500" },
+        geometry: { type: "Polygon", coordinates: [makeCirclePolygon(lon, lat, 500)] },
+      },
+      {
+        type: "Feature",
+        properties: { kind: "center" },
+        geometry: { type: "Point", coordinates: [lon, lat] },
+      },
+    ];
+    src.setData({ type: "FeatureCollection", features });
+  }, [mapReady, selected, layers.radios]);
+
+  // Fly to focusTarget when user clicks a ranking item or "Ver micro-zonas aquí"
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady || !focusTarget) return;
+    map.flyTo({
+      center: [focusTarget.lon, focusTarget.lat],
+      zoom: focusTarget.zoom,
+      duration: 850,
+    });
+  }, [mapReady, focusTarget]);
+
+  return <div ref={containerRef} className="h-full w-full" />;
+}
