@@ -200,9 +200,35 @@ export interface LayerVisibility {
   radios: boolean;
 }
 
+export interface UserProperty {
+  id: string;
+  titulo: string;
+  direccion: string;
+  operacion: Operacion;
+  tipologia: Tipologia;
+  precioValor: number;
+  superficieM2: number;
+  dormitorios?: number;
+  banos?: number;
+  urlReferencia?: string;
+  notas?: string;
+  lon: number;
+  lat: number;
+  hexId: string;
+  codComuna: number;
+  comuna: string;
+  createdAt: string;
+}
+
 export type SelectedZone =
   | { kind: "comuna"; id: number; props: ComunaProps }
-  | { kind: "micro"; id: string; props: HexagonProps };
+  | { kind: "micro"; id: string; props: HexagonProps }
+  | { kind: "property"; id: string; property: UserProperty; hex: HexagonProps };
+
+export type CompareItem =
+  | { kind: "comuna"; key: string; props: ComunaProps }
+  | { kind: "micro"; key: string; props: HexagonProps }
+  | { kind: "property"; key: string; property: UserProperty; hex: HexagonProps };
 
 export interface EvaluatedZone {
   precioM2: number;
@@ -212,6 +238,18 @@ export interface EvaluatedZone {
   scorePrecio: number;
   scoreTotal: number;
   metricMap: Record<HeatmapMetric, number>;
+}
+
+export interface PropertyEvaluation extends EvaluatedZone {
+  sectorRefM2: number;
+  diffVsSectorPct: number;
+  operacionCoincide: boolean;
+  precioComparableEnPrefs: number;
+}
+
+export interface ProsCons {
+  pros: string[];
+  contras: string[];
 }
 
 export interface FocusTarget {

@@ -22,6 +22,7 @@ import type {
   ScaleMode,
   SearchPreferences,
   SelectedZone,
+  UserProperty,
 } from "@/lib/types";
 
 export const ZOOM_THRESHOLD = 11.8;
@@ -52,6 +53,11 @@ interface SantiagoMapProps {
   layers: LayerVisibility;
   selected: SelectedZone | null;
   focusTarget: FocusTarget | null;
+  userProperties: UserProperty[];
+  pickMode: boolean;
+  pickedCoords: { lon: number; lat: number } | null;
+  onMapPick: (lon: number, lat: number) => void;
+  onSelectProperty: (prop: UserProperty) => void;
   onEffectiveScaleChange: (scale: EffectiveScale, zoom: number) => void;
   onSelectComuna: (props: ComunaProps) => void;
   onSelectHex: (props: HexagonProps) => void;
@@ -93,6 +99,11 @@ export function SantiagoMap({
   layers,
   selected,
   focusTarget,
+  userProperties,
+  pickMode,
+  pickedCoords,
+  onMapPick,
+  onSelectProperty,
   onEffectiveScaleChange,
   onSelectComuna,
   onSelectHex,
@@ -111,7 +122,11 @@ export function SantiagoMap({
   const onScaleChangeRef = useRef(onEffectiveScaleChange);
   const onSelectComunaRef = useRef(onSelectComuna);
   const onSelectHexRef = useRef(onSelectHex);
+  const onSelectPropertyRef = useRef(onSelectProperty);
+  const onMapPickRef = useRef(onMapPick);
+  const pickModeRef = useRef(pickMode);
   const datasetsRef = useRef(datasets);
+  const propsByIdRef = useRef<Map<string, UserProperty>>(new Map());
 
   useEffect(() => {
     comunaEvalRef.current = comunaEvalMap;
@@ -122,7 +137,13 @@ export function SantiagoMap({
     onScaleChangeRef.current = onEffectiveScaleChange;
     onSelectComunaRef.current = onSelectComuna;
     onSelectHexRef.current = onSelectHex;
+    onSelectPropertyRef.current = onSelectProperty;
+    onMapPickRef.current = onMapPick;
+    pickModeRef.current = pickMode;
     datasetsRef.current = datasets;
+    const pm = new Map<string, UserProperty>();
+    for (const up of userProperties) pm.set(up.id, up);
+    propsByIdRef.current = pm;
   });
 
   // Lookup maps for click events (MapLibre serializes feature props)
@@ -179,6 +200,16 @@ export function SantiagoMap({
     });
 
     map.addSource("selection-rings", {
+      type: "geojson",
+      data: { type: "FeatureCollection", features: [] },
+    });
+
+    map.addSource("user-properties", {
+      type: "geojson",
+      data: { type: "FeatureCollection", features: [] },
+    });
+
+    map.addSource("pick-preview", {
       type: "geojson",
       data: { type: "FeatureCollection", features: [] },
     });
@@ -448,6 +479,60 @@ export function SantiagoMap({
       },
     });
 
+    // User Properties (Pieza B) violet pins
+    map.addLayer({
+      id: "user-properties-halo",
+      type: "circle",
+      source: "user-properties",
+      paint: {
+        "circle-radius": 12,
+        "circle-color": "rgba(124, 58, 237, 0.24)",
+        "circle-stroke-color": "#7c3aed",
+        "circle-stroke-width": 1.6,
+      },
+    });
+    map.addLayer({
+      id: "user-properties-pin",
+      type: "circle",
+      source: "user-properties",
+      paint: {
+        "circle-radius": 7,
+        "circle-color": "#7c3aed",
+        "circle-stroke-color": "#ffffff",
+        "circle-stroke-width": 2.2,
+      },
+    });
+    map.addLayer({
+      id: "user-properties-label",
+      type: "symbol",
+      source: "user-properties",
+      layout: {
+        "text-field": ["get", "titulo"],
+        "text-size": 10.5,
+        "text-offset": [0, 1.35],
+        "text-anchor": "top",
+        "text-max-width": 12,
+      },
+      paint: {
+        "text-color": "#4c1d95",
+        "text-halo-color": "rgba(255,255,255,0.96)",
+        "text-halo-width": 1.8,
+      },
+    });
+
+    // Pick-mode preview marker
+    map.addLayer({
+      id: "pick-preview-pin",
+      type: "circle",
+      source: "pick-preview",
+      paint: {
+        "circle-radius": 8,
+        "circle-color": "#ec4899",
+        "circle-stroke-color": "#ffffff",
+        "circle-stroke-width": 2.4,
+      },
+    });
+
     // Click & Hover handlers
     const showZonePopup = (
       e: maplibregl.MapLayerMouseEvent,
@@ -496,7 +581,47 @@ export function SantiagoMap({
       popupRef.current?.setLngLat(e.lngLat).setHTML(html).addTo(map);
     };
 
+    // Intercept map clicks in pickMode
+    map.on("click", (e) => {
+      if (pickModeRef.current) {
+        onMapPickRef.current(e.lngLat.lng, e.lngLat.lat);
+      }
+    });
+
+    map.on("click", "user-properties-pin", (e) => {
+      if (pickModeRef.current) return;
+      const feat = e.features?.[0];
+      if (!feat) return;
+      const id = String(feat.properties?.id);
+      const up = propsByIdRef.current.get(id);
+      if (up) {
+        e.originalEvent.stopPropagation();
+        onSelectPropertyRef.current(up);
+      }
+    });
+
+    map.on("mousemove", "user-properties-pin", (e) => {
+      if (pickModeRef.current) return;
+      map.getCanvas().style.cursor = "pointer";
+      const feat = e.features?.[0];
+      if (!feat) return;
+      const id = String(feat.properties?.id);
+      const up = propsByIdRef.current.get(id);
+      if (up) {
+        const pr = up.operacion === "arriendo" ? `${formatCLP(up.precioValor)}/mes` : formatUF(up.precioValor);
+        showPoiPopup(e, up.titulo, `Mi Propiedad · ${up.comuna} · ${pr}`);
+      }
+    });
+
+    map.on("mouseleave", "user-properties-pin", () => {
+      map.getCanvas().style.cursor = pickModeRef.current ? "crosshair" : "";
+      popupRef.current?.remove();
+    });
+
     map.on("click", "comunas-fill", (e) => {
+      if (pickModeRef.current) return;
+      const propHits = map.queryRenderedFeatures(e.point, { layers: ["user-properties-pin"] });
+      if (propHits.length > 0) return;
       const feat = e.features?.[0];
       if (!feat) return;
       const cod = Number(feat.properties?.cod_comuna);
@@ -505,6 +630,9 @@ export function SantiagoMap({
     });
 
     map.on("click", "hexagons-fill", (e) => {
+      if (pickModeRef.current) return;
+      const propHits = map.queryRenderedFeatures(e.point, { layers: ["user-properties-pin"] });
+      if (propHits.length > 0) return;
       const feat = e.features?.[0];
       if (!feat) return;
       const hid = String(feat.properties?.hex_id);
@@ -712,7 +840,9 @@ export function SantiagoMap({
         {
           metricValue: ev.metricMap[heatmapMetric],
           dimmed: prefs.soloEnPresupuesto && !ev.calzaPresupuesto,
-          selected: selected?.kind === "micro" && selected.id === hid,
+          selected:
+            (selected?.kind === "micro" && selected.id === hid) ||
+            (selected?.kind === "property" && selected.hex.hex_id === hid),
         }
       );
     }
@@ -745,7 +875,8 @@ export function SantiagoMap({
       return;
     }
 
-    const { lon, lat } = selected.props;
+    const { lon, lat } =
+      selected.kind === "property" ? selected.property : selected.props;
     const features: GeoJSON.Feature[] = [
       {
         type: "Feature",
@@ -765,6 +896,43 @@ export function SantiagoMap({
     ];
     src.setData({ type: "FeatureCollection", features });
   }, [mapReady, selected, layers.radios]);
+
+  // Sync user properties violet pins
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    const src = map.getSource("user-properties") as GeoJSONSource | undefined;
+    if (!src) return;
+    const features: GeoJSON.Feature[] = userProperties.map((up) => ({
+      type: "Feature",
+      properties: { id: up.id, titulo: up.titulo },
+      geometry: { type: "Point", coordinates: [up.lon, up.lat] },
+    }));
+    src.setData({ type: "FeatureCollection", features });
+  }, [mapReady, userProperties]);
+
+  // Sync pick mode cursor and preview pin
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    map.getCanvas().style.cursor = pickMode ? "crosshair" : "";
+    const src = map.getSource("pick-preview") as GeoJSONSource | undefined;
+    if (!src) return;
+    if (!pickedCoords) {
+      src.setData({ type: "FeatureCollection", features: [] });
+      return;
+    }
+    src.setData({
+      type: "FeatureCollection",
+      features: [
+        {
+          type: "Feature",
+          properties: {},
+          geometry: { type: "Point", coordinates: [pickedCoords.lon, pickedCoords.lat] },
+        },
+      ],
+    });
+  }, [mapReady, pickMode, pickedCoords]);
 
   // Fly to focusTarget when user clicks a ranking item or "Ver micro-zonas aquí"
   useEffect(() => {

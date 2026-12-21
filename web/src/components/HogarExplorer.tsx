@@ -1,9 +1,26 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Building2, SlidersHorizontal, ListOrdered, Loader2, AlertCircle } from "lucide-react";
+import {
+  Building2,
+  SlidersHorizontal,
+  ListOrdered,
+  Home,
+  Loader2,
+  AlertCircle,
+  Scale,
+  X,
+  Crosshair,
+} from "lucide-react";
 import { DEFAULT_PREFERENCES, evaluateZone } from "@/lib/scoring";
+import {
+  evaluateUserProperty,
+  getCompareItemTitle,
+  loadStoredProperties,
+  saveStoredProperties,
+} from "@/lib/properties";
 import type {
+  CompareItem,
   ComunaProps,
   EffectiveScale,
   EvaluatedZone,
@@ -12,15 +29,19 @@ import type {
   HexagonProps,
   LayerVisibility,
   LoadedDatasets,
+  PropertyEvaluation,
   ScaleMode,
   SearchPreferences,
   SelectedZone,
+  UserProperty,
 } from "@/lib/types";
 import { PreferencesPanel } from "./PreferencesPanel";
 import { RankingList } from "./RankingList";
+import { PropertiesPanel } from "./PropertiesPanel";
 import { SantiagoMap } from "./SantiagoMap";
 import { MapOverlays } from "./MapOverlays";
 import { ZoneDetailDrawer } from "./ZoneDetailDrawer";
+import { ComparisonModal } from "./ComparisonModal";
 
 async function fetchJson<T>(url: string): Promise<T> {
   const res = await fetch(url);
@@ -33,7 +54,7 @@ export function HogarExplorer() {
   const [error, setError] = useState<string | null>(null);
 
   const [prefs, setPrefs] = useState<SearchPreferences>(DEFAULT_PREFERENCES);
-  const [sidebarTab, setSidebarTab] = useState<"filtros" | "ranking">("ranking");
+  const [sidebarTab, setSidebarTab] = useState<"filtros" | "ranking" | "props">("ranking");
   const [scaleMode, setScaleMode] = useState<ScaleMode>("auto");
   const [effectiveScale, setEffectiveScale] = useState<EffectiveScale>("comunas");
   const [currentZoom, setCurrentZoom] = useState(10.8);
@@ -48,6 +69,17 @@ export function HogarExplorer() {
 
   const [selected, setSelected] = useState<SelectedZone | null>(null);
   const [focusTarget, setFocusTarget] = useState<FocusTarget | null>(null);
+
+  // Fase 3: Mis Propiedades (Pieza B) + Comparador (máx. 3)
+  const [userProperties, setUserProperties] = useState<UserProperty[]>([]);
+  const [pickMode, setPickMode] = useState(false);
+  const [pickedCoords, setPickedCoords] = useState<{ lon: number; lat: number } | null>(null);
+  const [compareList, setCompareList] = useState<CompareItem[]>([]);
+  const [compareOpen, setCompareOpen] = useState(false);
+
+  useEffect(() => {
+    setUserProperties(loadStoredProperties());
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -73,6 +105,17 @@ export function HogarExplorer() {
     };
   }, []);
 
+  const ufClpRef = datasets?.metadata.precios_referencia.uf_clp_referencia ?? 39500;
+
+  const hexByIdMap = useMemo(() => {
+    const m = new Map<string, HexagonProps>();
+    if (!datasets) return m;
+    for (const f of datasets.hexagons.features) {
+      m.set(f.properties.hex_id, f.properties);
+    }
+    return m;
+  }, [datasets]);
+
   const comunaEvalMap = useMemo(() => {
     const m = new Map<number, EvaluatedZone>();
     if (!datasets) return m;
@@ -90,6 +133,17 @@ export function HogarExplorer() {
     }
     return m;
   }, [datasets, prefs]);
+
+  const propertyEvalMap = useMemo(() => {
+    const m = new Map<string, PropertyEvaluation>();
+    for (const prop of userProperties) {
+      const hex = hexByIdMap.get(prop.hexId);
+      if (hex) {
+        m.set(prop.id, evaluateUserProperty(prop, hex, prefs, ufClpRef));
+      }
+    }
+    return m;
+  }, [userProperties, hexByIdMap, prefs, ufClpRef]);
 
   const comunaItems = useMemo(() => {
     if (!datasets) return [];
@@ -109,11 +163,125 @@ export function HogarExplorer() {
 
   const selectedEval = useMemo(() => {
     if (!selected) return null;
-    if (selected.kind === "comuna") {
-      return comunaEvalMap.get(selected.id) ?? null;
+    if (selected.kind === "comuna") return comunaEvalMap.get(selected.id) ?? null;
+    if (selected.kind === "micro") return hexEvalMap.get(selected.id) ?? null;
+    return propertyEvalMap.get(selected.id) ?? null;
+  }, [selected, comunaEvalMap, hexEvalMap, propertyEvalMap]);
+
+  const compareKeys = useMemo(() => new Set(compareList.map((i) => i.key)), [compareList]);
+  const compareFull = compareList.length >= 3;
+
+  const selectedCompareKey =
+    !selected
+      ? ""
+      : selected.kind === "comuna"
+      ? `comuna:${selected.id}`
+      : selected.kind === "micro"
+      ? `micro:${selected.id}`
+      : `property:${selected.id}`;
+
+  const compareEvaluatedItems = useMemo(() => {
+    const out: Array<{ item: CompareItem; evaluated: EvaluatedZone | PropertyEvaluation }> = [];
+    for (const item of compareList) {
+      if (item.kind === "comuna") {
+        const ev = comunaEvalMap.get(item.props.cod_comuna);
+        if (ev) out.push({ item, evaluated: ev });
+      } else if (item.kind === "micro") {
+        const ev = hexEvalMap.get(item.props.hex_id);
+        if (ev) out.push({ item, evaluated: ev });
+      } else {
+        const ev = propertyEvalMap.get(item.property.id);
+        if (ev) out.push({ item, evaluated: ev });
+      }
     }
-    return hexEvalMap.get(selected.id) ?? null;
-  }, [selected, comunaEvalMap, hexEvalMap]);
+    return out;
+  }, [compareList, comunaEvalMap, hexEvalMap, propertyEvalMap]);
+
+  const toggleCompareItem = useCallback((candidate: CompareItem) => {
+    setCompareList((prev) => {
+      if (prev.some((i) => i.key === candidate.key)) {
+        return prev.filter((i) => i.key !== candidate.key);
+      }
+      if (prev.length >= 3) return prev;
+      return [...prev, candidate];
+    });
+  }, []);
+
+  const handleToggleCompareComuna = useCallback(
+    (props: ComunaProps) => toggleCompareItem({ kind: "comuna", key: `comuna:${props.cod_comuna}`, props }),
+    [toggleCompareItem]
+  );
+
+  const handleToggleCompareHex = useCallback(
+    (props: HexagonProps) => toggleCompareItem({ kind: "micro", key: `micro:${props.hex_id}`, props }),
+    [toggleCompareItem]
+  );
+
+  const handleToggleCompareProperty = useCallback(
+    (prop: UserProperty) => {
+      const hex = hexByIdMap.get(prop.hexId);
+      if (!hex) return;
+      toggleCompareItem({ kind: "property", key: `property:${prop.id}`, property: prop, hex });
+    },
+    [hexByIdMap, toggleCompareItem]
+  );
+
+  const handleToggleCompareSelected = useCallback(() => {
+    if (!selected) return;
+    if (selected.kind === "comuna") handleToggleCompareComuna(selected.props);
+    else if (selected.kind === "micro") handleToggleCompareHex(selected.props);
+    else handleToggleCompareProperty(selected.property);
+  }, [selected, handleToggleCompareComuna, handleToggleCompareHex, handleToggleCompareProperty]);
+
+  const persistProperties = useCallback((next: UserProperty[]) => {
+    setUserProperties(next);
+    saveStoredProperties(next);
+  }, []);
+
+  const handleAddProperty = useCallback(
+    (prop: UserProperty) => {
+      const next = [prop, ...userProperties];
+      persistProperties(next);
+      const hex = hexByIdMap.get(prop.hexId);
+      if (hex) {
+        setSelected({ kind: "property", id: prop.id, property: prop, hex });
+        setFocusTarget({ lon: prop.lon, lat: prop.lat, zoom: 14.0, nonce: Date.now() });
+      }
+    },
+    [userProperties, persistProperties, hexByIdMap]
+  );
+
+  const handleLoadSamples = useCallback(
+    (samples: UserProperty[]) => {
+      const next = [...samples, ...userProperties];
+      persistProperties(next);
+      const first = samples[0];
+      if (first) {
+        setFocusTarget({ lon: first.lon, lat: first.lat, zoom: 12.6, nonce: Date.now() });
+      }
+    },
+    [userProperties, persistProperties]
+  );
+
+  const handleDeleteProperty = useCallback(
+    (id: string) => {
+      const next = userProperties.filter((p) => p.id !== id);
+      persistProperties(next);
+      setCompareList((prev) => prev.filter((c) => c.key !== `property:${id}`));
+      setSelected((prev) => (prev?.kind === "property" && prev.id === id ? null : prev));
+    },
+    [userProperties, persistProperties]
+  );
+
+  const handleSelectProperty = useCallback(
+    (prop: UserProperty) => {
+      const hex = hexByIdMap.get(prop.hexId);
+      if (!hex) return;
+      setSelected({ kind: "property", id: prop.id, property: prop, hex });
+      setFocusTarget({ lon: prop.lon, lat: prop.lat, zoom: 14.0, nonce: Date.now() });
+    },
+    [hexByIdMap]
+  );
 
   const handleEffectiveScaleChange = useCallback((scale: EffectiveScale, zoom: number) => {
     setEffectiveScale(scale);
@@ -137,6 +305,12 @@ export function HogarExplorer() {
   const handleZoomToComuna = useCallback((lon: number, lat: number) => {
     setScaleMode("auto");
     setFocusTarget({ lon, lat, zoom: 13.2, nonce: Date.now() });
+  }, []);
+
+  const handleMapPick = useCallback((lon: number, lat: number) => {
+    setPickedCoords({ lon, lat });
+    setPickMode(false);
+    setSidebarTab("props");
   }, []);
 
   if (error) {
@@ -163,8 +337,6 @@ export function HogarExplorer() {
       </div>
     );
   }
-
-  const ufClpRef = datasets.metadata.precios_referencia.uf_clp_referencia;
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-slate-50">
@@ -195,25 +367,25 @@ export function HogarExplorer() {
       {/* Main layout */}
       <div className="relative flex min-h-0 flex-1 flex-col lg:flex-row">
         {/* Left sidebar */}
-        <aside className="flex max-h-[42vh] w-full shrink-0 flex-col border-b border-slate-200 bg-white lg:max-h-none lg:w-[340px] lg:border-b-0 lg:border-r">
+        <aside className="flex max-h-[44vh] w-full shrink-0 flex-col border-b border-slate-200 bg-white lg:max-h-none lg:w-[348px] lg:border-b-0 lg:border-r">
           <div className="flex shrink-0 border-b border-slate-200 p-2">
             <div className="flex w-full rounded-lg bg-slate-100 p-0.5">
               <button
                 type="button"
                 onClick={() => setSidebarTab("filtros")}
-                className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition ${
+                className={`inline-flex flex-1 items-center justify-center gap-1 rounded-md px-1.5 py-1.5 text-[11px] font-medium transition ${
                   sidebarTab === "filtros"
                     ? "bg-white text-slate-900 shadow-sm"
                     : "text-slate-600 hover:text-slate-900"
                 }`}
               >
                 <SlidersHorizontal className="h-3.5 w-3.5" />
-                Lo que busco
+                Filtros
               </button>
               <button
                 type="button"
                 onClick={() => setSidebarTab("ranking")}
-                className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition ${
+                className={`inline-flex flex-1 items-center justify-center gap-1 rounded-md px-1.5 py-1.5 text-[11px] font-medium transition ${
                   sidebarTab === "ranking"
                     ? "bg-white text-slate-900 shadow-sm"
                     : "text-slate-600 hover:text-slate-900"
@@ -222,21 +394,56 @@ export function HogarExplorer() {
                 <ListOrdered className="h-3.5 w-3.5" />
                 Ranking
               </button>
+              <button
+                type="button"
+                onClick={() => setSidebarTab("props")}
+                className={`inline-flex flex-1 items-center justify-center gap-1 rounded-md px-1.5 py-1.5 text-[11px] font-medium transition ${
+                  sidebarTab === "props"
+                    ? "bg-white text-violet-800 shadow-sm"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <Home className="h-3.5 w-3.5" />
+                Mis Props{userProperties.length > 0 ? ` (${userProperties.length})` : ""}
+              </button>
             </div>
           </div>
 
           <div className="panel-scroll min-h-0 flex-1 overflow-y-auto p-3.5">
             {sidebarTab === "filtros" ? (
               <PreferencesPanel prefs={prefs} onChange={setPrefs} ufClpRef={ufClpRef} />
-            ) : (
+            ) : sidebarTab === "ranking" ? (
               <RankingList
                 comunaItems={comunaItems}
                 hexItems={hexItems}
                 prefs={prefs}
                 selected={selected}
                 activeScale={effectiveScale}
+                compareKeys={compareKeys}
+                compareFull={compareFull}
                 onSelectComuna={handleSelectComuna}
                 onSelectHex={handleSelectHex}
+                onToggleCompareComuna={handleToggleCompareComuna}
+                onToggleCompareHex={handleToggleCompareHex}
+              />
+            ) : (
+              <PropertiesPanel
+                properties={userProperties}
+                propertyEvalMap={propertyEvalMap}
+                hexagons={datasets.hexagons}
+                prefs={prefs}
+                selected={selected}
+                compareKeys={compareKeys}
+                compareFull={compareFull}
+                pickMode={pickMode}
+                pickedCoords={pickedCoords}
+                onSetPickMode={setPickMode}
+                onSetPickedCoords={setPickedCoords}
+                onAddProperty={handleAddProperty}
+                onLoadSamples={handleLoadSamples}
+                onDeleteProperty={handleDeleteProperty}
+                onSelectProperty={handleSelectProperty}
+                onToggleCompareProperty={handleToggleCompareProperty}
               />
             )}
           </div>
@@ -254,6 +461,11 @@ export function HogarExplorer() {
             layers={layers}
             selected={selected}
             focusTarget={focusTarget}
+            userProperties={userProperties}
+            pickMode={pickMode}
+            pickedCoords={pickedCoords}
+            onMapPick={handleMapPick}
+            onSelectProperty={handleSelectProperty}
             onEffectiveScaleChange={handleEffectiveScaleChange}
             onSelectComuna={handleSelectComuna}
             onSelectHex={handleSelectHex}
@@ -269,6 +481,62 @@ export function HogarExplorer() {
             onToggleLayer={handleToggleLayer}
             metadata={datasets.metadata}
           />
+
+          {/* Pick mode banner */}
+          {pickMode && (
+            <div className="pointer-events-auto absolute left-1/2 top-16 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full bg-violet-700 px-4 py-1.5 text-xs font-semibold text-white shadow-lg">
+              <Crosshair className="h-3.5 w-3.5 animate-pulse" />
+              <span>Haz clic en el mapa para ubicar tu propiedad</span>
+              <button
+                type="button"
+                onClick={() => setPickMode(false)}
+                className="ml-1 rounded-full bg-white/20 p-0.5 hover:bg-white/30"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          )}
+
+          {/* Sticky bottom compare bar */}
+          {compareList.length > 0 && (
+            <div className="pointer-events-auto absolute bottom-3 left-1/2 z-20 flex max-w-[92%] -translate-x-1/2 flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white/95 px-3 py-2 shadow-xl backdrop-blur">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {compareList.map((item) => (
+                  <span
+                    key={item.key}
+                    className="inline-flex max-w-[140px] items-center gap-1 rounded-full bg-slate-100 py-0.5 pl-2 pr-1 text-[11px] font-medium text-slate-800"
+                  >
+                    <span className="truncate">{getCompareItemTitle(item)}</span>
+                    <button
+                      type="button"
+                      onClick={() => setCompareList((prev) => prev.filter((c) => c.key !== item.key))}
+                      className="rounded-full p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700"
+                      aria-label="Quitar"
+                    >
+                      <X className="h-2.5 w-2.5" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+              <div className="flex items-center gap-1.5 border-l border-slate-200 pl-2">
+                <button
+                  type="button"
+                  onClick={() => setCompareOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-700"
+                >
+                  <Scale className="h-3.5 w-3.5" />
+                  Comparar ({compareList.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCompareList([])}
+                  className="rounded-lg px-2 py-1.5 text-[11px] font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                >
+                  Limpiar
+                </button>
+              </div>
+            </div>
+          )}
         </main>
 
         {/* Right detail drawer */}
@@ -279,10 +547,27 @@ export function HogarExplorer() {
           ufClpRef={ufClpRef}
           enuscPeriodo={datasets.metadata.enusc_periodo}
           ceadPeriodo={datasets.metadata.cead_periodo}
+          inCompare={compareKeys.has(selectedCompareKey)}
+          compareFull={compareFull}
+          onToggleCompare={handleToggleCompareSelected}
           onClose={() => setSelected(null)}
           onZoomToComuna={handleZoomToComuna}
         />
       </div>
+
+      {/* Comparator modal with Radar + Table + PDF */}
+      <ComparisonModal
+        open={compareOpen}
+        items={compareEvaluatedItems}
+        prefs={prefs}
+        metadata={datasets.metadata}
+        onClose={() => setCompareOpen(false)}
+        onRemove={(key) => {
+          const next = compareList.filter((c) => c.key !== key);
+          setCompareList(next);
+          if (next.length === 0) setCompareOpen(false);
+        }}
+      />
     </div>
   );
 }

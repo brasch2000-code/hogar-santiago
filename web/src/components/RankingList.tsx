@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Search, TrainFront } from "lucide-react";
+import { Search, TrainFront, Scale, Check } from "lucide-react";
 import { formatCLP, formatMeters, formatUF, scoreBadgeClass } from "@/lib/scoring";
 import type {
   ComunaProps,
@@ -28,8 +28,12 @@ interface RankingListProps {
   prefs: SearchPreferences;
   selected: SelectedZone | null;
   activeScale: EffectiveScale;
+  compareKeys: Set<string>;
+  compareFull: boolean;
   onSelectComuna: (props: ComunaProps) => void;
   onSelectHex: (props: HexagonProps) => void;
+  onToggleCompareComuna: (props: ComunaProps) => void;
+  onToggleCompareHex: (props: HexagonProps) => void;
 }
 
 export function RankingList({
@@ -38,8 +42,12 @@ export function RankingList({
   prefs,
   selected,
   activeScale,
+  compareKeys,
+  compareFull,
   onSelectComuna,
   onSelectHex,
+  onToggleCompareComuna,
+  onToggleCompareHex,
 }: RankingListProps) {
   const [tab, setTab] = useState<"comunas" | "micro">(activeScale === "micro" ? "micro" : "comunas");
   const [query, setQuery] = useState("");
@@ -138,12 +146,12 @@ export function RankingList({
             filteredComunas.map((item, idx) => {
               const isSelected = selected?.kind === "comuna" && selected.id === item.props.cod_comuna;
               const diff = item.evalData.diffPresupuestoPct;
+              const inCompare = compareKeys.has(`comuna:${item.props.cod_comuna}`);
               return (
-                <button
+                <div
                   key={item.props.cod_comuna}
-                  type="button"
                   onClick={() => onSelectComuna(item.props)}
-                  className={`w-full rounded-xl border p-2.5 text-left transition ${
+                  className={`cursor-pointer rounded-xl border p-2.5 text-left transition ${
                     isSelected
                       ? "border-emerald-600 bg-emerald-50/60 ring-1 ring-emerald-600/30"
                       : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50"
@@ -176,18 +184,37 @@ export function RankingList({
                       {item.evalData.scoreTotal.toFixed(1)}
                     </span>
                   </div>
-                  <div className="mt-2 grid grid-cols-3 gap-1 border-t border-slate-100 pt-1.5 text-[10px] text-slate-500">
-                    <span>
-                      Seg <strong className="text-slate-800">{Math.round(item.props.score_seguridad)}</strong>
-                    </span>
-                    <span>
-                      Trans <strong className="text-slate-800">{Math.round(item.props.score_transporte)}</strong>
-                    </span>
-                    <span>
-                      Serv <strong className="text-slate-800">{Math.round(item.props.score_servicios)}</strong>
-                    </span>
+                  <div className="mt-2 flex items-center justify-between gap-2 border-t border-slate-100 pt-1.5 text-[10px] text-slate-500">
+                    <div className="flex items-center gap-2.5">
+                      <span>
+                        Seg <strong className="text-slate-800">{Math.round(item.props.score_seguridad)}</strong>
+                      </span>
+                      <span>
+                        Trans <strong className="text-slate-800">{Math.round(item.props.score_transporte)}</strong>
+                      </span>
+                      <span>
+                        Serv <strong className="text-slate-800">{Math.round(item.props.score_servicios)}</strong>
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={!inCompare && compareFull}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleCompareComuna(item.props);
+                      }}
+                      title={inCompare ? "Quitar del comparador" : "Agregar al comparador (máx. 3)"}
+                      className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold transition ${
+                        inCompare
+                          ? "bg-emerald-600 text-white"
+                          : "bg-slate-100 text-slate-600 hover:bg-slate-200 disabled:opacity-40"
+                      }`}
+                    >
+                      {inCompare ? <Check className="h-2.5 w-2.5" /> : <Scale className="h-2.5 w-2.5" />}
+                      {inCompare ? "En comp." : "Comparar"}
+                    </button>
                   </div>
-                </button>
+                </div>
               );
             })
           )
@@ -199,12 +226,12 @@ export function RankingList({
           filteredHex.map((item, idx) => {
             const isSelected = selected?.kind === "micro" && selected.id === item.props.hex_id;
             const diff = item.evalData.diffPresupuestoPct;
+            const inCompare = compareKeys.has(`micro:${item.props.hex_id}`);
             return (
-              <button
+              <div
                 key={item.props.hex_id}
-                type="button"
                 onClick={() => onSelectHex(item.props)}
-                className={`w-full rounded-xl border p-2.5 text-left transition ${
+                className={`cursor-pointer rounded-xl border p-2.5 text-left transition ${
                   isSelected
                     ? "border-emerald-600 bg-emerald-50/60 ring-1 ring-emerald-600/30"
                     : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50"
@@ -248,18 +275,37 @@ export function RankingList({
                     {item.evalData.scoreTotal.toFixed(1)}
                   </span>
                 </div>
-                <div className="mt-2 grid grid-cols-3 gap-1 border-t border-slate-100 pt-1.5 text-[10px] text-slate-500">
-                  <span>
-                    Seg <strong className="text-slate-800">{Math.round(item.props.score_seguridad)}</strong>
-                  </span>
-                  <span>
-                    Trans <strong className="text-slate-800">{Math.round(item.props.score_transporte)}</strong>
-                  </span>
-                  <span>
-                    Serv <strong className="text-slate-800">{Math.round(item.props.score_servicios)}</strong>
-                  </span>
+                <div className="mt-2 flex items-center justify-between gap-2 border-t border-slate-100 pt-1.5 text-[10px] text-slate-500">
+                  <div className="flex items-center gap-2.5">
+                    <span>
+                      Seg <strong className="text-slate-800">{Math.round(item.props.score_seguridad)}</strong>
+                    </span>
+                    <span>
+                      Trans <strong className="text-slate-800">{Math.round(item.props.score_transporte)}</strong>
+                    </span>
+                    <span>
+                      Serv <strong className="text-slate-800">{Math.round(item.props.score_servicios)}</strong>
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!inCompare && compareFull}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleCompareHex(item.props);
+                    }}
+                    title={inCompare ? "Quitar del comparador" : "Agregar al comparador (máx. 3)"}
+                    className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold transition ${
+                      inCompare
+                        ? "bg-emerald-600 text-white"
+                        : "bg-slate-100 text-slate-600 hover:bg-slate-200 disabled:opacity-40"
+                    }`}
+                  >
+                    {inCompare ? <Check className="h-2.5 w-2.5" /> : <Scale className="h-2.5 w-2.5" />}
+                    {inCompare ? "En comp." : "Comparar"}
+                  </button>
                 </div>
-              </button>
+              </div>
             );
           })
         )}

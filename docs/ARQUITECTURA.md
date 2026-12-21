@@ -69,6 +69,11 @@ d:\Hogar\
 
 ## 6. Backlog y Decisiones Pendientes
 
+### Prioridades de mejora de datos (detectadas tras validar la Fase 2)
+1. **Calidad de colegios (no solo cercanía/cantidad):** Cruzar resultados **SIMCE**, **PAES** y **Categoría de Desempeño** (Agencia de Calidad de la Educación) sobre cada código `RBD` de MINEDUC para diferenciar desempeño académico y no solo densidad escolar.
+2. **Sectorización micro de seguridad:** Complementar el índice comunal `ENUSC 2024 + CEAD 2025` con granularidad intra-comunal (cuadrantes **STOP de Carabineros**, reportes municipales o zonas censales/policiales) para distinguir diferencias reales dentro de una misma comuna.
+3. **Mejores datos de precios:** Calibrar la Pieza A con capas de **Áreas Homogéneas del SII** y evaluar fuentes reales de cierre (ver estrategias abajo).
+
 ### Pendiente — Estrategias futuras para datos reales de precios
 1. **Áreas Homogéneas del SII:** Incorporar capas de avalúo fiscal por micro-sector para calibrar con precisión real la distribución interna de precios dentro de cada comuna (reemplazando el proxy de accesibilidad actual).
 2. **Proveedores licenciados de transacciones reales (CBR):** Integrar cierres escriturados del Conservador de Bienes Raíces (ej. vía APIs/convenios comerciales en Chile) para pasar de precios de referencia a precios reales transados.

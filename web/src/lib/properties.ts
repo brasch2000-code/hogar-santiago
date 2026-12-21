@@ -1,0 +1,355 @@
+import {
+  computePriceScore,
+  formatCLP,
+  formatMeters,
+  formatUF,
+  getNormalizedWeights,
+  getUnitPrice,
+} from "./scoring";
+import type {
+  CompareItem,
+  EvaluatedZone,
+  GeoJSONCollection,
+  HexagonProps,
+  PropertyEvaluation,
+  ProsCons,
+  SearchPreferences,
+  UserProperty,
+} from "./types";
+
+export const STORAGE_KEY = "hogar_santiago_properties_v1";
+
+const M_PER_DEG_LAT = 111320;
+const M_PER_DEG_LON = 111320 * Math.cos((-33.4489 * Math.PI) / 180);
+
+export function loadStoredProperties(): UserProperty[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as UserProperty[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveStoredProperties(list: UserProperty[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function findNearestHexagon(
+  lon: number,
+  lat: number,
+  hexagons: GeoJSONCollection<HexagonProps>,
+  maxDistM = 2500
+): { hex: HexagonProps; distM: number } | null {
+  let best: HexagonProps | null = null;
+  let bestDistSq = Infinity;
+
+  for (const f of hexagons.features) {
+    const p = f.properties;
+    const dx = (p.lon - lon) * M_PER_DEG_LON;
+    const dy = (p.lat - lat) * M_PER_DEG_LAT;
+    const dSq = dx * dx + dy * dy;
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
+      best = p;
+    }
+  }
+
+  if (!best) return null;
+  const distM = Math.sqrt(bestDistSq);
+  if (distM > maxDistM) return null;
+  return { hex: best, distM };
+}
+
+export function evaluateUserProperty(
+  prop: UserProperty,
+  hex: HexagonProps,
+  prefs: SearchPreferences,
+  ufClpRef: number
+): PropertyEvaluation {
+  const m2 = Math.max(1, prop.superficieM2);
+  const precioM2 = prop.precioValor / m2;
+  const sectorRefM2 = getUnitPrice(hex, prop.operacion, prop.tipologia);
+  const diffVsSectorPct = ((precioM2 - sectorRefM2) / Math.max(1, sectorRefM2)) * 100;
+
+  const operacionCoincide = prop.operacion === prefs.operacion;
+  // Convert operation transparently when comparing across arriendo vs compra (~5% gross annual yield => /240)
+  const precioComparableEnPrefs = operacionCoincide
+    ? prop.precioValor
+    : prop.operacion === "venta" && prefs.operacion === "arriendo"
+    ? (prop.precioValor * ufClpRef) / 240
+    : (prop.precioValor * 240) / Math.max(ufClpRef, 1);
+
+  const calzaPresupuesto = precioComparableEnPrefs <= prefs.presupuestoMax;
+  const diffPresupuestoPct =
+    ((precioComparableEnPrefs - prefs.presupuestoMax) / Math.max(prefs.presupuestoMax, 1)) * 100;
+  const scorePrecio =
+    Math.round(computePriceScore(precioComparableEnPrefs, prefs.presupuestoMax) * 10) / 10;
+
+  const w = getNormalizedWeights(prefs.pesos);
+  const scoreTotalRaw =
+    w.precio * scorePrecio +
+    w.seguridad * hex.score_seguridad +
+    w.transporte * hex.score_transporte +
+    w.educacion * hex.score_educacion +
+    w.salud * hex.score_salud +
+    w.servicios * hex.score_servicios;
+  const scoreTotal = Math.round(Math.max(0, Math.min(100, scoreTotalRaw)) * 10) / 10;
+
+  return {
+    precioM2,
+    precioTotalEstimado: prop.precioValor,
+    calzaPresupuesto,
+    diffPresupuestoPct,
+    scorePrecio,
+    scoreTotal,
+    sectorRefM2,
+    diffVsSectorPct,
+    operacionCoincide,
+    precioComparableEnPrefs,
+    metricMap: {
+      score_total: scoreTotal,
+      score_precio: scorePrecio,
+      score_seguridad: hex.score_seguridad,
+      score_transporte: hex.score_transporte,
+      score_educacion: hex.score_educacion,
+      score_salud: hex.score_salud,
+      score_servicios: hex.score_servicios,
+    },
+  };
+}
+
+export function isPropertyEval(
+  ev: EvaluatedZone | PropertyEvaluation
+): ev is PropertyEvaluation {
+  return "diffVsSectorPct" in ev;
+}
+
+export function getCompareItemTitle(item: CompareItem): string {
+  if (item.kind === "property") return item.property.titulo;
+  if (item.kind === "comuna") return item.props.comuna;
+  return `${item.props.comuna} · Metro ${item.props.metro_cercano}`;
+}
+
+export function getCompareItemSubtitle(item: CompareItem): string {
+  if (item.kind === "property") {
+    const op = item.property.operacion === "arriendo" ? "Arriendo" : "Compra";
+    const tip = item.property.tipologia === "depto" ? "Depto" : "Casa";
+    return `Mi Propiedad · ${item.property.comuna} (${op} ${tip}, ${item.property.superficieM2} m²)`;
+  }
+  if (item.kind === "comuna") return `Comuna · ${item.props.hex_count} micro-zonas`;
+  return `Micro-zona · ${formatMeters(item.props.metro_dist_m)} de Metro${
+    item.props.metro_cercano_comb ? " (Comb.)" : ""
+  }`;
+}
+
+export function buildProsAndCons(
+  item: CompareItem,
+  evaluated: EvaluatedZone | PropertyEvaluation,
+  prefs: SearchPreferences
+): ProsCons {
+  const pros: string[] = [];
+  const contras: string[] = [];
+
+  const env = item.kind === "property" ? item.hex : item.props;
+  const isMicroOrProp = item.kind === "micro" || item.kind === "property";
+  const hex = item.kind === "property" ? item.hex : item.kind === "micro" ? item.props : null;
+
+  // Real property vs sector reference
+  if (item.kind === "property" && isPropertyEval(evaluated)) {
+    const d = Math.round(evaluated.diffVsSectorPct);
+    if (d <= -5) {
+      pros.push(`Precio/m² ${Math.abs(d)}% bajo la referencia de su sector.`);
+    } else if (d >= 8) {
+      contras.push(`Precio/m² ${d}% sobre la referencia de su sector.`);
+    } else {
+      pros.push("Precio/m² alineado con la referencia de su micro-zona.");
+    }
+    if (!evaluated.operacionCoincide) {
+      contras.push("Operación distinta a tu búsqueda actual (comparada por equivalente).");
+    }
+  }
+
+  // Budget fit
+  const diffB = Math.round(evaluated.diffPresupuestoPct);
+  if (diffB <= -10) {
+    pros.push(`Calce holgado: ${Math.abs(diffB)}% bajo tu presupuesto máximo.`);
+  } else if (diffB <= 0) {
+    pros.push("Dentro de tu presupuesto máximo definido.");
+  } else if (diffB >= 15) {
+    contras.push(`Supera tu presupuesto máximo en +${diffB}%.`);
+  } else {
+    contras.push(`Ligeramente sobre tu presupuesto (+${diffB}%).`);
+  }
+
+  // Security (ENUSC + CEAD)
+  if (env.score_seguridad >= 72) {
+    pros.push(
+      `Seguridad destacada (${env.score_seguridad.toFixed(0)}/100 · ${env.enusc_vhdv_pct
+        .toFixed(1)
+        .replace(".", ",")}% victimización ENUSC).`
+    );
+  } else if (env.score_seguridad < 40) {
+    contras.push(
+      `Seguridad bajo el promedio (${env.score_seguridad.toFixed(0)}/100 · ${env.enusc_vhdv_pct
+        .toFixed(1)
+        .replace(".", ",")}% victimización ENUSC).`
+    );
+  }
+
+  // Transport & Metro combinations
+  if (hex) {
+    if (hex.metro_comb_dist_m <= 700) {
+      pros.push(
+        `A ${formatMeters(hex.metro_comb_dist_m)} de combinación Metro ${hex.metro_comb_cercano}.`
+      );
+    } else if (hex.metro_dist_m <= 600) {
+      pros.push(`Metro ${hex.metro_cercano} caminable a ${formatMeters(hex.metro_dist_m)}.`);
+    } else if (hex.metro_dist_m >= 2000) {
+      contras.push(`Metro más cercano lejano (${formatMeters(hex.metro_dist_m)}).`);
+    }
+  } else if (env.score_transporte >= 70) {
+    pros.push(`Alta conectividad comunal en transporte (${env.score_transporte.toFixed(0)}/100).`);
+  } else if (env.score_transporte < 35) {
+    contras.push(`Menor cobertura de Metro a escala comunal (${env.score_transporte.toFixed(0)}/100).`);
+  }
+
+  // Services / Education / Health
+  if (env.score_servicios >= 75) {
+    pros.push(`Excelente entorno caminable de supermercados, farmacias y parques (${env.score_servicios.toFixed(0)}/100).`);
+  } else if (env.score_servicios < 38) {
+    contras.push(`Poca densidad de servicios y parques cercanos (${env.score_servicios.toFixed(0)}/100).`);
+  }
+
+  if (prefs.pesos.educacion >= 15) {
+    if (env.score_educacion >= 70) {
+      pros.push(
+        isMicroOrProp && hex
+          ? `${hex.colegios_1km} colegios en 1 km (${env.score_educacion.toFixed(0)}/100).`
+          : `Amplia oferta escolar comunal (${env.score_educacion.toFixed(0)}/100).`
+      );
+    } else if (env.score_educacion < 40) {
+      contras.push(`Baja oferta escolar inmediata (${env.score_educacion.toFixed(0)}/100).`);
+    }
+  }
+
+  if (prefs.pesos.salud >= 15) {
+    if (env.score_salud >= 70) {
+      pros.push(`Buena cobertura de salud y urgencias (${env.score_salud.toFixed(0)}/100).`);
+    } else if (env.score_salud < 40) {
+      contras.push(`Menor cercanía a centros de salud (${env.score_salud.toFixed(0)}/100).`);
+    }
+  }
+
+  if (pros.length === 0) pros.push("Balance general intermedio en tus criterios.");
+  if (contras.length === 0) contras.push("Sin desventajas críticas según tus pesos actuales.");
+
+  return { pros: pros.slice(0, 4), contras: contras.slice(0, 3) };
+}
+
+export function formatPropertyPrice(prop: Pick<UserProperty, "operacion" | "precioValor">): string {
+  return prop.operacion === "arriendo"
+    ? `${formatCLP(prop.precioValor)}/mes`
+    : formatUF(prop.precioValor, 0);
+}
+
+export function formatPropertyUnitPrice(
+  prop: Pick<UserProperty, "operacion" | "precioValor" | "superficieM2">
+): string {
+  const unit = prop.precioValor / Math.max(1, prop.superficieM2);
+  return prop.operacion === "arriendo" ? `${formatCLP(unit)}/m²` : `${formatUF(unit, 1)}/m²`;
+}
+
+export async function geocodeSantiagoAddress(
+  query: string
+): Promise<{ lon: number; lat: number; displayName: string } | null> {
+  const clean = query.trim();
+  if (!clean) return null;
+  const fullQuery = clean.toLowerCase().includes("santiago") ? clean : `${clean}, Santiago, Chile`;
+  const url =
+    `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=cl&bounded=1` +
+    `&viewbox=-70.87,-33.24,-70.47,-33.66&q=${encodeURIComponent(fullQuery)}`;
+
+  try {
+    const res = await fetch(url, {
+      headers: { Accept: "application/json" },
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as Array<{ lon: string; lat: string; display_name: string }>;
+    if (!Array.isArray(data) || data.length === 0) return null;
+    return {
+      lon: Number(data[0].lon),
+      lat: Number(data[0].lat),
+      displayName: data[0].display_name,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function createSampleProperties(
+  hexagons: GeoJSONCollection<HexagonProps>
+): UserProperty[] {
+  const seeds = [
+    {
+      titulo: "Depto 2D cercano a Metro Irarrázaval (Ejemplo)",
+      direccion: "Av. Irarrázaval / Bustamante, Ñuñoa",
+      operacion: "arriendo" as const,
+      tipologia: "depto" as const,
+      precioValor: 690000,
+      superficieM2: 62,
+      dormitorios: 2,
+      banos: 2,
+      notas: "Propiedad de ejemplo cargada para probar comparación y PDF.",
+      lon: -70.6289,
+      lat: -33.4526,
+    },
+    {
+      titulo: "Depto 2D sector Los Leones (Ejemplo)",
+      direccion: "Av. Nueva Providencia / Los Leones, Providencia",
+      operacion: "arriendo" as const,
+      tipologia: "depto" as const,
+      precioValor: 890000,
+      superficieM2: 68,
+      dormitorios: 2,
+      banos: 2,
+      notas: "Propiedad de ejemplo cerca de combinación L1/L6.",
+      lon: -70.6095,
+      lat: -33.4216,
+    },
+  ];
+
+  const out: UserProperty[] = [];
+  const now = new Date().toISOString();
+  seeds.forEach((s, idx) => {
+    const match = findNearestHexagon(s.lon, s.lat, hexagons);
+    if (!match) return;
+    out.push({
+      id: `prop_ejemplo_${Date.now()}_${idx}`,
+      titulo: s.titulo,
+      direccion: s.direccion,
+      operacion: s.operacion,
+      tipologia: s.tipologia,
+      precioValor: s.precioValor,
+      superficieM2: s.superficieM2,
+      dormitorios: s.dormitorios,
+      banos: s.banos,
+      notas: s.notas,
+      lon: s.lon,
+      lat: s.lat,
+      hexId: match.hex.hex_id,
+      codComuna: match.hex.cod_comuna,
+      comuna: match.hex.comuna,
+      createdAt: now,
+    });
+  });
+  return out;
+}
