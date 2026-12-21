@@ -1,0 +1,23 @@
+# Data caches & temporary outputs
+pipeline/data/raw/
+pipeline/data/processed/*.tmp
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+pipeline/.venv/
+
+# Node / Next.js
+web/node_modules/
+web/.next/
+web/out/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# OS
+.DS_Store
+Thumbs.db

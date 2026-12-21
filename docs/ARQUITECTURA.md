@@ -1,0 +1,81 @@
+# Arquitectura — Comparador Territorial Gran Santiago
+
+## 1. Visión y Alcance Inicial
+Herramienta personal de decisión territorial para el **Gran Santiago (37 comunas)** que permite explorar, filtrar y comparar zonas —y propiedades específicas ingresadas por el usuario— según lo que realmente prioriza cada persona.
+
+* **Enfoque:** No compite como portal de avisos inmobiliarios; actúa como una **capa de inteligencia de barrio** personalizada.
+* **Doble escala (Macro ↔ Micro):**
+  * **Macro (Comunas):** Vista general de las 37 comunas del Gran Santiago con estadísticas oficiales comunales (seguridad CEAD, precios base referenciales y promedios agregados).
+  * **Micro (Grilla hexagonal):** Celdas hexagonales regulares (~450 m de radio) que capturan la heterogeneidad real dentro de cada comuna (cercanía a Metro, paraderos, colegios, salud, supermercados, farmacias y parques).
+  * En la app web (Fase 2), el cambio entre Macro y Micro se realiza **automáticamente con el zoom del mapa** más un botón manual (*Automático / Comunas / Micro-zonas*).
+* **Escalabilidad:** Desarrollo inicial 100% local y costo \$0, pero con estructura de datos y esquema SQL preparados para migrar a **Supabase (Postgres + PostGIS)** y habilitar usuarios, persistencia en nube y eventual comercialización.
+
+---
+
+## 2. Cobertura Territorial — 37 Comunas del Gran Santiago
+1. **Provincia de Santiago (32):** Cerrillos, Cerro Navia, Conchalí, El Bosque, Estación Central, Huechuraba, Independencia, La Cisterna, La Florida, La Granja, La Pintana, La Reina, Las Condes, Lo Barnechea, Lo Espejo, Lo Prado, Macul, Maipú, Ñuñoa, Pedro Aguirre Cerda, Peñalolén, Providencia, Pudahuel, Quilicura, Quinta Normal, Recoleta, Renca, San Joaquín, San Miguel, San Ramón, Santiago, Vitacura.
+2. **Área Metropolitana expandida (5):** Puente Alto, San Bernardo, Padre Hurtado, Colina, Lampa.
+
+---
+
+## 3. Las 6 Dimensiones de Evaluación (Sub-puntajes 0–100)
+Cada dimensión produce un sub-puntaje normalizado entre `0` y `100` (donde `100` es mejor). El puntaje total de cada zona se calcula dinámicamente en el cliente según los pesos (*sliders*) que defina el usuario:
+
+| Dimensión | Qué mide | Fuente principal | Nivel |
+| :--- | :--- | :--- | :--- |
+| `precio` | Asequibilidad relativa frente al presupuesto máximo y m² deseados (arriendo CLP o compra UF, casa/depto) | Pieza A (`reference_prices_santiago.json` + ajuste micro) | Comuna + Micro |
+| `seguridad` | Tasa anual de delitos por 100.000 habitantes (escalado robusto; menor tasa = mayor puntaje) | CEAD — Subsecretaría de Prevención del Delito | Comuna |
+| `transporte` | Distancia a la estación de Metro más cercana + cantidad de estaciones (1 km) y paraderos (500 m) | OpenStreetMap (Overpass API) | Micro |
+| `educacion` | Cantidad y diversidad de establecimientos educacionales en radio de 1 km (municipal/SLEP, subv., pagado) | MINEDUC Datos Abiertos (fallback OSM si falla extracción) | Micro |
+| `salud` | Distancia al centro de salud más cercano, densidad en 1,5 km y cercanía a urgencias/hospitales/clínicas en 2 km | DEIS / MINSAL (`datos.gob.cl`) | Micro |
+| `servicios` | Acceso en radio de 1 km a supermercados, farmacias y parques con nombre | OpenStreetMap (Overpass API) | Micro |
+
+---
+
+## 4. Estrategia de Precios (Sin *scraping* a portales)
+Para evitar bloqueos técnicos, datos ruidosos y riesgos legales por términos de servicio de portales inmobiliarios, la v1 combina dos piezas:
+
+### Pieza A — Valores Referenciales por Zona (Estimados)
+* Tabla base editable (`pipeline/data/reference_prices_santiago.json`) con valores referenciales de mercado por comuna: `venta_uf_m2_depto`, `venta_uf_m2_casa`, `arriendo_clp_m2_depto`, `arriendo_clp_m2_casa` y `uf_clp_referencia`.
+* **Ajuste micro-zonal:** Dentro de cada comuna se aplica un multiplicador acotado (`0.85` a `1.20`, normalizado a media `1.00` por comuna) derivado de la accesibilidad local a Metro, servicios y parques.
+* Toda cifra derivada de la Pieza A se etiqueta explícitamente en la interfaz y en los documentos PDF como **valor referencial estimado**.
+
+### Pieza B — "Evaluar Mis Propiedades" (Fase 3)
+* El usuario ingresa manualmente propiedades reales que está cotizando (ubicación/dirección, precio, m², tipología, link).
+* El sistema cruza la propiedad contra la grilla hexagonal para evaluar su entorno real y compara su precio/m² contra el valor referencial del sector.
+
+---
+
+## 5. Estructura del Repositorio
+```text
+d:\Hogar\
+├── docs\
+│   └── ARQUITECTURA.md
+├── pipeline\
+│   ├── data\
+│   │   ├── raw\                      # Descargas crudas cacheadas (ignoradas por Git)
+│   │   ├── processed\                # GeoJSON optimizados + metadata.json para la web
+│   │   └── reference_prices_santiago.json
+│   ├── sql\
+│   │   └── 001_postgis_schema.sql    # Esquema Supabase/PostGIS listo para Fase 4
+│   └── src\
+│       ├── 01_fetch_raw.py           # Descarga y caché de fuentes abiertas
+│       ├── 02_build_datasets.py      # Limpieza, grilla H3/hex, cKDTree, scores y GeoJSON
+│       └── 03_validate.py            # Validación automatizada y tabla resumen
+└── web\                              # App Next.js + MapLibre GL JS (Fase 2)
+```
+
+---
+
+## 6. Backlog y Decisiones Pendientes
+
+### Pendiente — Estrategias futuras para datos reales de precios
+1. **Áreas Homogéneas del SII:** Incorporar capas de avalúo fiscal por micro-sector para calibrar con precisión real la distribución interna de precios dentro de cada comuna (reemplazando el proxy de accesibilidad actual).
+2. **Proveedores licenciados de transacciones reales (CBR):** Integrar cierres escriturados del Conservador de Bienes Raíces (ej. vía APIs/convenios comerciales en Chile) para pasar de precios de referencia a precios reales transados.
+3. **Alianzas con corredoras e inmobiliarias:** Ofrecer la herramienta y el generador de informes a corredoras a cambio de alimentar inventarios verificados.
+4. **Aporte colaborativo (*crowdsourcing*):** Permitir que usuarios registren valores reales de arriendo/compra verificados de forma anónima, calibrando la base con moderación estadística.
+
+### Ruta de comercialización (si el uso personal valida valor)
+* **B2C Freemium:** Mapa y exploración gratuitos; pago único bajo por informes PDF comparativos avanzados o perfiles ilimitados.
+* **B2B (mayor recurrencia):** Suscripción mensual para corredores de propiedades, asesores de inversión y empresas de *relocation* con informes marca blanca (logo propio) y API/datos reales de precios.
+* **Enriquecimiento opcional (Google Maps Platform):** Tiempos de traslado reales en auto/transporte público en hora punta y calificaciones de comercios/servicios en planes avanzados.

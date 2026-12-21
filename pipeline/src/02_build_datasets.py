@@ -1,0 +1,860 @@
+"""Procesa las fuentes abiertas del Gran Santiago y genera GeoJSON + metadata.
+
+Salidas en pipeline/data/processed/:
+  - comunas_gran_santiago.geojson
+  - hexagons_gran_santiago.geojson
+  - pois_metro.geojson
+  - pois_salud.geojson
+  - pois_educacion.geojson
+  - pois_servicios.geojson
+  - metadata.json
+
+Uso:
+    python pipeline/src/02_build_datasets.py
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+import unicodedata
+from datetime import datetime, timezone
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from scipy.spatial import cKDTree
+
+ROOT = Path(__file__).resolve().parents[2]
+RAW_DIR = ROOT / "pipeline" / "data" / "raw"
+OUT_DIR = ROOT / "pipeline" / "data" / "processed"
+PRICES_PATH = ROOT / "pipeline" / "data" / "reference_prices_santiago.json"
+OUT_DIR.mkdir(parents=True, exist_ok=True)
+
+# 37 comunas del Gran Santiago: 32 Provincia de Santiago + 5 conurbación metropolitana
+GRAN_SANTIAGO_CODES = set(range(13101, 13133)) | {
+    13201,  # Puente Alto
+    13301,  # Colina
+    13302,  # Lampa
+    13401,  # San Bernardo
+    13604,  # Padre Hurtado
+}
+
+# Centro de proyección métrica local (Santiago centro)
+LAT0 = -33.4489
+LON0 = -70.6693
+M_PER_DEG_LAT = 111320.0
+M_PER_DEG_LON = 111320.0 * math.cos(math.radians(LAT0))
+
+HEX_RADIUS_M = 450.0
+BBOX_LAT = (-33.66, -33.24)
+BBOX_LON = (-70.87, -70.47)
+
+# Delitos de Mayor Connotación Social (DMCS) presentes en CEAD
+DMCS_DELITOS = {
+    "Robos con violencia o intimidación",
+    "Robo por sorpresa",
+    "Robo violento de vehículo motorizado",
+    "Robo en lugar habitado",
+    "Robo en lugar no habitado",
+    "Robo de vehículo motorizado",
+    "Robo de objetos de o desde vehículo",
+    "Otros robos con fuerza en las cosas",
+    "Hurtos",
+    "Lesiones leves",
+    "Lesiones menos graves",
+    "Lesiones graves o gravísimas",
+    "Violaciones",
+    "Homicidios",
+}
+
+VIOLENTOS_DELITOS = {
+    "Robos con violencia o intimidación",
+    "Robo violento de vehículo motorizado",
+    "Lesiones graves o gravísimas",
+    "Violaciones",
+    "Homicidios",
+    "Femicidios",
+}
+
+DEPE2_MAP = {
+    1: "Municipal",
+    2: "Particular Subvencionado",
+    3: "Particular Pagado",
+    4: "Corp. Adm. Delegada",
+    5: "SLEP",
+}
+
+DEIS_EXCLUDE_TYPES = {
+    "otro",
+    "unidad de procedimientos móvil",
+    "laboratorio clínico",
+    "vacunatorio",
+    "sala externa de toma de muestras (setm)",
+    "clínica dental",
+    "centro de diálisis",
+    "dispositivo incorporado por crisis sanitaria",
+}
+
+
+def to_xy(lat: np.ndarray | float, lon: np.ndarray | float):
+    x = (np.asarray(lon, dtype=float) - LON0) * M_PER_DEG_LON
+    y = (np.asarray(lat, dtype=float) - LAT0) * M_PER_DEG_LAT
+    return x, y
+
+
+def to_lonlat(x: float, y: float) -> tuple[float, float]:
+    return (round(LON0 + x / M_PER_DEG_LON, 5), round(LAT0 + y / M_PER_DEG_LAT, 5))
+
+
+def round_coords(obj):
+    if isinstance(obj, list):
+        if len(obj) >= 2 and isinstance(obj[0], (int, float)) and isinstance(obj[1], (int, float)):
+            return [round(float(obj[0]), 5), round(float(obj[1]), 5)]
+        return [round_coords(el) for el in obj]
+    return obj
+
+
+def norm_text(s: str) -> str:
+    s = unicodedata.normalize("NFKD", str(s or "")).encode("ascii", "ignore").decode("ascii")
+    s = re.sub(r"\s+", " ", s).strip().lower()
+    return s
+
+
+def parse_cl_float(val) -> float | None:
+    if val is None or (isinstance(val, float) and math.isnan(val)):
+        return None
+    s = str(val).strip().replace(",", ".")
+    if not s or s.lower() == "nan":
+        return None
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def point_in_ring(lon: float, lat: float, ring: list[list[float]]) -> bool:
+    inside = False
+    n = len(ring)
+    if n < 3:
+        return False
+    x1, y1 = ring[0][0], ring[0][1]
+    for i in range(1, n + 1):
+        x2, y2 = ring[i % n][0], ring[i % n][1]
+        if ((y1 > lat) != (y2 > lat)) and (lon < (x2 - x1) * (lat - y1) / ((y2 - y1) or 1e-12) + x1):
+            inside = not inside
+        x1, y1 = x2, y2
+    return inside
+
+
+def point_in_polygon(lon: float, lat: float, coords: list) -> bool:
+    if not coords:
+        return False
+    if not point_in_ring(lon, lat, coords[0]):
+        return False
+    for hole in coords[1:]:
+        if point_in_ring(lon, lat, hole):
+            return False
+    return True
+
+
+def build_comuna_matcher(comunas_features: list[dict]):
+    entries = []
+    for f in comunas_features:
+        geom = f["geometry"]
+        gtype = geom["type"]
+        polys = [geom["coordinates"]] if gtype == "Polygon" else geom["coordinates"]
+        all_pts = [pt for poly in polys for ring in poly for pt in ring]
+        lons = [p[0] for p in all_pts]
+        lats = [p[1] for p in all_pts]
+        bbox = (min(lons), min(lats), max(lons), max(lats))
+        entries.append((
+            int(f["properties"]["cod_comuna"]),
+            f["properties"]["Comuna"],
+            bbox,
+            polys,
+        ))
+
+    def match(lon: float, lat: float) -> int | None:
+        for cod, _, (minx, miny, maxx, maxy), polys in entries:
+            if minx <= lon <= maxx and miny <= lat <= maxy:
+                for poly in polys:
+                    if point_in_polygon(lon, lat, poly):
+                        return cod
+        return None
+
+    return match, entries
+
+
+def compute_area_km2(geom: dict) -> float:
+    polys = [geom["coordinates"]] if geom["type"] == "Polygon" else geom["coordinates"]
+    total = 0.0
+    for poly in polys:
+        for idx, ring in enumerate(poly):
+            xs = np.array([(p[0] - LON0) * M_PER_DEG_LON for p in ring])
+            ys = np.array([(p[1] - LAT0) * M_PER_DEG_LAT for p in ring])
+            area = 0.5 * abs(float(np.dot(xs[:-1], ys[1:]) - np.dot(xs[1:], ys[:-1])))
+            total += area if idx == 0 else -area
+    return round(total / 1e6, 3)
+
+
+def compute_centroid_lonlat(geom: dict) -> tuple[float, float]:
+    polys = [geom["coordinates"]] if geom["type"] == "Polygon" else geom["coordinates"]
+    best_ring = max((poly[0] for poly in polys), key=len)
+    lons = [p[0] for p in best_ring[:-1]] or [best_ring[0][0]]
+    lats = [p[1] for p in best_ring[:-1]] or [best_ring[0][1]]
+    return (round(float(np.mean(lons)), 5), round(float(np.mean(lats)), 5))
+
+
+def extract_osm_point(el: dict) -> tuple[float, float] | None:
+    if "lat" in el and "lon" in el:
+        return (float(el["lat"]), float(el["lon"]))
+    center = el.get("center")
+    if isinstance(center, dict) and "lat" in center and "lon" in center:
+        return (float(center["lat"]), float(center["lon"]))
+    return None
+
+
+def load_comunas() -> list[dict]:
+    data = json.loads((RAW_DIR / "rm_comunas.geojson").read_text(encoding="utf-8"))
+    selected = []
+    for f in data["features"]:
+        cod = int(f["properties"]["cod_comuna"])
+        if cod in GRAN_SANTIAGO_CODES:
+            f["geometry"]["coordinates"] = round_coords(f["geometry"]["coordinates"])
+            selected.append(f)
+    selected.sort(key=lambda f: int(f["properties"]["cod_comuna"]))
+    print(f"Comunas Gran Santiago: {len(selected)}")
+    if len(selected) != 37:
+        raise RuntimeError(f"Se esperaban 37 comunas, se encontraron {len(selected)}")
+    return selected
+
+
+def load_cead_security() -> tuple[dict[int, dict], str]:
+    df = pd.read_parquet(RAW_DIR / "cead_delincuencia.parquet")
+    df["year"] = df["fecha"].astype(str).str[:4].astype(int)
+    # Pick latest year with full 12 months in RM
+    rm = df[df["cut_region"] == 13].copy()
+    months_per_year = rm.groupby("year")["fecha"].nunique()
+    full_years = sorted(int(y) for y, m in months_per_year.items() if m == 12)
+    target_year = full_years[-1]
+    print(f"CEAD periodo seleccionado: {target_year} (12 meses)")
+
+    rm_y = rm[(rm["year"] == target_year) & (rm["cut_comuna"].isin(GRAN_SANTIAGO_CODES))].copy()
+    rm_y["cod_comuna"] = rm_y["cut_comuna"].astype(int)
+
+    tot = rm_y.groupby("cod_comuna")["delito_n"].sum()
+    dmcs = rm_y[rm_y["delito"].astype(str).isin(DMCS_DELITOS)].groupby("cod_comuna")["delito_n"].sum()
+    viol = rm_y[rm_y["delito"].astype(str).isin(VIOLENTOS_DELITOS)].groupby("cod_comuna")["delito_n"].sum()
+
+    # Load INE population projections for target_year
+    pop_df = pd.read_csv(RAW_DIR / "censo_proyecciones_anio.csv")
+    pop_y = pop_df[(pop_df["año"] == target_year) & (pop_df["cut_comuna"].isin(GRAN_SANTIAGO_CODES))]
+    pop_map = dict(zip(pop_y["cut_comuna"].astype(int), pop_y["población"].astype(float)))
+
+    rates = []
+    out: dict[int, dict] = {}
+    for cod in sorted(GRAN_SANTIAGO_CODES):
+        pob = pop_map.get(cod, np.nan)
+        t_all = float(tot.get(cod, 0.0))
+        t_dmcs = float(dmcs.get(cod, 0.0))
+        t_viol = float(viol.get(cod, 0.0))
+        dmcs_100k = (t_dmcs / pob) * 100000.0 if pob and pob > 0 else np.nan
+        all_100k = (t_all / pob) * 100000.0 if pob and pob > 0 else np.nan
+        viol_100k = (t_viol / pob) * 100000.0 if pob and pob > 0 else np.nan
+        out[cod] = {
+            "poblacion": int(round(pob)) if not np.isnan(pob) else None,
+            "cead_periodo": str(target_year),
+            "delitos_total": int(round(t_all)),
+            "delitos_dmcs": int(round(t_dmcs)),
+            "delitos_tasa_100k": round(all_100k, 1),
+            "dmcs_tasa_100k": round(dmcs_100k, 1),
+            "violencia_tasa_100k": round(viol_100k, 1),
+        }
+        rates.append(dmcs_100k)
+
+    # Robust inverted scaling based on P5-P95 of log(dmcs_tasa_100k) to prevent commercial hubs crushing spread
+    arr = np.array(rates, dtype=float)
+    log_arr = np.log(np.clip(arr, 1.0, None))
+    lo, hi = float(np.percentile(log_arr, 5)), float(np.percentile(log_arr, 95))
+    denom = max(hi - lo, 1e-6)
+    for cod, rec in out.items():
+        lv = math.log(max(rec["dmcs_tasa_100k"], 1.0))
+        norm = (lv - lo) / denom
+        score = 92.0 - 78.0 * float(np.clip(norm, 0.0, 1.0))
+        rec["score_seguridad"] = round(max(10.0, min(95.0, score)), 1)
+
+    return out, str(target_year)
+
+
+def load_metro(match_comuna) -> list[dict]:
+    data = json.loads((RAW_DIR / "osm_metro.json").read_text(encoding="utf-8"))
+    raw_pts = []
+    for el in data.get("elements", []):
+        pt = extract_osm_point(el)
+        if not pt:
+            continue
+        lat, lon = pt
+        tags = el.get("tags", {})
+        name = tags.get("name")
+        if not name:
+            continue
+        if not (BBOX_LAT[0] <= lat <= BBOX_LAT[1] and BBOX_LON[0] <= lon <= BBOX_LON[1]):
+            continue
+        # Only Santiago Metro (skip Tren Nos / Rancagua if captured)
+        network = str(tags.get("network", "")).lower()
+        operator = str(tags.get("operator", "")).lower()
+        station = str(tags.get("station", "")).lower()
+        if station != "subway" and "metro" not in network and "metro" not in operator:
+            continue
+        cod = match_comuna(lon, lat)
+        if cod is None:
+            continue
+        raw_pts.append({
+            "id": str(el["id"]),
+            "nombre": name.strip(),
+            "norm": norm_text(name),
+            "lat": lat,
+            "lon": lon,
+            "cod_comuna": cod,
+            "wheelchair": tags.get("wheelchair") == "yes",
+        })
+
+    # Deduplicate transfer nodes < 200 m with same normalized name (or < 110 m regardless)
+    kept: list[dict] = []
+    for p in raw_pts:
+        px, py = to_xy(p["lat"], p["lon"])
+        dup = False
+        for k in kept:
+            kx, ky = to_xy(k["lat"], k["lon"])
+            dist = math.hypot(px - kx, py - ky)
+            if (p["norm"] == k["norm"] and dist < 250) or dist < 110:
+                dup = True
+                break
+        if not dup:
+            kept.append(p)
+
+    print(f"Metro deduplicado: {len(kept)} estaciones (desde {len(raw_pts)} nodos)")
+    return kept
+
+
+def load_deis_salud(match_comuna) -> list[dict]:
+    df = pd.read_csv(RAW_DIR / "deis_salud.csv", sep=";", encoding="utf-8-sig", low_memory=False)
+    df = df[df["RegionCodigo"].astype(str) == "13"].copy()
+    estado = df["EstadoFuncionamiento"].astype(str).str.strip().str.lower()
+    df = df[estado.str.startswith("vigente")]
+
+    out = []
+    seen = set()
+    for _, row in df.iterrows():
+        tipo_raw = str(row.get("TipoEstablecimientoGlosa", "")).strip()
+        tipo_norm = norm_text(tipo_raw)
+        if tipo_norm in DEIS_EXCLUDE_TYPES:
+            continue
+        lat = parse_cl_float(row.get("Latitud"))
+        lon = parse_cl_float(row.get("Longitud"))
+        if lat is None or lon is None:
+            continue
+        if not (BBOX_LAT[0] <= lat <= BBOX_LAT[1] and BBOX_LON[0] <= lon <= BBOX_LON[1]):
+            continue
+        cod = match_comuna(lon, lat)
+        if cod is None:
+            continue
+        nombre = str(row.get("EstablecimientoGlosa", "")).strip()
+        if not nombre:
+            continue
+        key = (norm_text(nombre), round(lat, 4), round(lon, 4))
+        if key in seen:
+            continue
+        seen.add(key)
+
+        urg = str(row.get("TieneServicioUrgencia", "")).strip().upper() == "SI"
+        if "hospital" in tipo_norm or "clinica" in tipo_norm or "clínica" in tipo_raw.lower():
+            cat = "hospital_clinica"
+        elif "sapu" in tipo_norm or "sar" in tipo_norm or "urgencia" in tipo_norm or urg:
+            cat = "urgencia_sapu_sar"
+        else:
+            cat = "cesfam_consultorio"
+
+        out.append({
+            "id": str(row.get("EstablecimientoCodigo", len(out))),
+            "nombre": nombre,
+            "categoria": cat,
+            "subcategoria": tipo_raw,
+            "urgencia": urg or cat == "urgencia_sapu_sar",
+            "sistema": str(row.get("TipoSistemaSaludGlosa", "")).strip(),
+            "lat": round(lat, 5),
+            "lon": round(lon, 5),
+            "cod_comuna": cod,
+        })
+
+    print(f"DEIS Salud vigentes Gran Santiago: {len(out)}")
+    return out
+
+
+def load_mineduc(match_comuna) -> list[dict]:
+    df = pd.read_csv(RAW_DIR / "mineduc_ee.csv", sep=";", encoding="utf-8-sig", low_memory=False)
+    df = df[(df["COD_REG_RBD"].astype(str) == "13") & (df["ESTADO_ESTAB"].astype(str) == "1")].copy()
+
+    out = []
+    for _, row in df.iterrows():
+        lat = parse_cl_float(row.get("LATITUD"))
+        lon = parse_cl_float(row.get("LONGITUD"))
+        if lat is None or lon is None:
+            continue
+        if not (BBOX_LAT[0] <= lat <= BBOX_LAT[1] and BBOX_LON[0] <= lon <= BBOX_LON[1]):
+            continue
+        cod = match_comuna(lon, lat)
+        if cod is None:
+            continue
+        depe_code = int(row["COD_DEPE2"]) if pd.notna(row.get("COD_DEPE2")) else 0
+        depe = DEPE2_MAP.get(depe_code, "Otro")
+        mat = int(row["MAT_TOTAL"]) if pd.notna(row.get("MAT_TOTAL")) else 0
+        out.append({
+            "id": str(row.get("RBD", len(out))),
+            "nombre": str(row.get("NOM_RBD", "")).strip().title(),
+            "categoria": "colegio",
+            "subcategoria": depe,
+            "depe_code": depe_code,
+            "matricula": mat,
+            "pago_mensual": str(row.get("PAGO_MENSUAL", "")).strip(),
+            "lat": round(lat, 5),
+            "lon": round(lon, 5),
+            "cod_comuna": cod,
+        })
+
+    print(f"MINEDUC colegios vigentes Gran Santiago: {len(out)}")
+    return out
+
+
+def load_osm_servicios(filename: str, categoria: str, match_comuna, dedupe_m: float = 40.0) -> list[dict]:
+    data = json.loads((RAW_DIR / filename).read_text(encoding="utf-8"))
+    raw = []
+    for el in data.get("elements", []):
+        pt = extract_osm_point(el)
+        if not pt:
+            continue
+        lat, lon = pt
+        if not (BBOX_LAT[0] <= lat <= BBOX_LAT[1] and BBOX_LON[0] <= lon <= BBOX_LON[1]):
+            continue
+        cod = match_comuna(lon, lat)
+        if cod is None:
+            continue
+        tags = el.get("tags", {})
+        name = tags.get("name") or tags.get("brand") or categoria.capitalize()
+        raw.append({
+            "id": f"{categoria[:3]}_{el['id']}",
+            "nombre": name.strip(),
+            "categoria": categoria,
+            "subcategoria": tags.get("brand") or tags.get("operator") or "",
+            "lat": round(lat, 5),
+            "lon": round(lon, 5),
+            "cod_comuna": cod,
+        })
+
+    # Spatial deduplication for overlapping node+way entries
+    if not raw:
+        return []
+    xs, ys = to_xy([r["lat"] for r in raw], [r["lon"] for r in raw])
+    pts = np.column_stack([xs, ys])
+    tree = cKDTree(pts)
+    keep_mask = np.ones(len(raw), dtype=bool)
+    for i in range(len(raw)):
+        if not keep_mask[i]:
+            continue
+        for j in tree.query_ball_point(pts[i], dedupe_m):
+            if j > i and norm_text(raw[i]["nombre"]) == norm_text(raw[j]["nombre"]):
+                keep_mask[j] = False
+    kept = [r for r, k in zip(raw, keep_mask) if k]
+    print(f"OSM {categoria}: {len(kept)} (desde {len(raw)})")
+    return kept
+
+
+def load_bus_stops_xy(match_comuna) -> np.ndarray:
+    data = json.loads((RAW_DIR / "osm_bus_stops.json").read_text(encoding="utf-8"))
+    pts = []
+    for el in data.get("elements", []):
+        if "lat" in el and "lon" in el:
+            lat, lon = float(el["lat"]), float(el["lon"])
+            if BBOX_LAT[0] <= lat <= BBOX_LAT[1] and BBOX_LON[0] <= lon <= BBOX_LON[1]:
+                if match_comuna(lon, lat) is not None:
+                    x, y = to_xy(lat, lon)
+                    pts.append((float(x), float(y)))
+    arr = np.array(pts, dtype=float)
+    print(f"OSM paraderos bus dentro de Gran Santiago: {len(arr)}")
+    return arr
+
+
+def make_hex_polygon(cx: float, cy: float, radius: float) -> list[list[float]]:
+    ring = []
+    for k in range(6):
+        ang = math.radians(60 * k)  # flat-top hexagon
+        lon, lat = to_lonlat(cx + radius * math.cos(ang), cy + radius * math.sin(ang))
+        ring.append([lon, lat])
+    ring.append(ring[0])
+    return ring
+
+
+def generate_hex_centers(match_comuna) -> list[tuple[float, float, float, float, int]]:
+    minx, miny = to_xy(BBOX_LAT[0], BBOX_LON[0])
+    maxx, maxy = to_xy(BBOX_LAT[1], BBOX_LON[1])
+    dx = 1.5 * HEX_RADIUS_M
+    dy = math.sqrt(3.0) * HEX_RADIUS_M
+
+    centers = []
+    col = 0
+    x = float(minx)
+    while x <= float(maxx):
+        y_offset = 0.5 * dy if (col % 2 == 1) else 0.0
+        y = float(miny) + y_offset
+        while y <= float(maxy):
+            lon, lat = to_lonlat(x, y)
+            cod = match_comuna(lon, lat)
+            if cod is not None:
+                centers.append((x, y, lon, lat, cod))
+            y += dy
+        x += dx
+        col += 1
+    print(f"Hexágonos candidatos dentro de las 37 comunas: {len(centers)}")
+    return centers
+
+
+def build_tree(items: list[dict]) -> tuple[cKDTree, np.ndarray]:
+    xs, ys = to_xy([p["lat"] for p in items], [p["lon"] for p in items])
+    pts = np.column_stack([xs, ys])
+    return cKDTree(pts), pts
+
+
+def to_feature_collection(items: list[dict]) -> dict:
+    features = []
+    for p in items:
+        props = {k: v for k, v in p.items() if k not in ("lat", "lon", "norm")}
+        features.append({
+            "type": "Feature",
+            "geometry": {"type": "Point", "coordinates": [round(float(p["lon"]), 5), round(float(p["lat"]), 5)]},
+            "properties": props,
+        })
+    return {"type": "FeatureCollection", "features": features}
+
+
+def main() -> None:
+    comunas_features = load_comunas()
+    match_comuna, comuna_entries = build_comuna_matcher(comunas_features)
+    comuna_names = {cod: name for cod, name, _, _ in comuna_entries}
+
+    prices_raw = json.loads(PRICES_PATH.read_text(encoding="utf-8"))
+    prices_map = {int(c["cod_comuna"]): c for c in prices_raw["comunas"]}
+
+    cead_map, cead_period = load_cead_security()
+
+    metro = load_metro(match_comuna)
+    salud = load_deis_salud(match_comuna)
+    colegios = load_mineduc(match_comuna)
+    supermercados = load_osm_servicios("osm_supermarkets.json", "supermercado", match_comuna)
+    farmacias = load_osm_servicios("osm_pharmacies.json", "farmacia", match_comuna)
+    parques = load_osm_servicios("osm_parks.json", "parque", match_comuna, dedupe_m=80.0)
+    bus_xy = load_bus_stops_xy(match_comuna)
+
+    # Spatial indices
+    t_metro, _ = build_tree(metro)
+    t_salud, _ = build_tree(salud)
+    urg_items = [s for s in salud if s["categoria"] in ("hospital_clinica", "urgencia_sapu_sar") or s["urgencia"]]
+    t_urg, _ = build_tree(urg_items)
+    t_colegios, _ = build_tree(colegios)
+    t_col_pag, _ = build_tree([c for c in colegios if c["depe_code"] == 3])
+    t_col_sub, _ = build_tree([c for c in colegios if c["depe_code"] == 2])
+    t_col_mun, _ = build_tree([c for c in colegios if c["depe_code"] in (1, 5)])
+    t_super, _ = build_tree(supermercados)
+    t_farma, _ = build_tree(farmacias)
+    t_parque, _ = build_tree(parques)
+    t_bus = cKDTree(bus_xy)
+
+    # All POI combined tree to filter uninhabited mountain/rural hexagons
+    all_pts = np.vstack([
+        np.column_stack(to_xy([p["lat"] for p in metro], [p["lon"] for p in metro])),
+        np.column_stack(to_xy([p["lat"] for p in salud], [p["lon"] for p in salud])),
+        np.column_stack(to_xy([p["lat"] for p in colegios], [p["lon"] for p in colegios])),
+        np.column_stack(to_xy([p["lat"] for p in supermercados], [p["lon"] for p in supermercados])),
+        np.column_stack(to_xy([p["lat"] for p in farmacias], [p["lon"] for p in farmacias])),
+        np.column_stack(to_xy([p["lat"] for p in parques], [p["lon"] for p in parques])),
+        bus_xy,
+    ])
+    t_all = cKDTree(all_pts)
+
+    candidates = generate_hex_centers(match_comuna)
+    cand_xy = np.array([(c[0], c[1]) for c in candidates], dtype=float)
+    nearest_any, _ = t_all.query(cand_xy, k=1)
+    kept = [c for c, d in zip(candidates, nearest_any) if d <= 1800.0]
+    print(f"Hexágonos urbanos retenidos (POI ≤ 1.8 km): {len(kept)}")
+
+    hex_xy = np.array([(c[0], c[1]) for c in kept], dtype=float)
+
+    metro_dists, metro_idxs = t_metro.query(hex_xy, k=1)
+    salud_dists, salud_idxs = t_salud.query(hex_xy, k=1)
+
+    metro_1k = t_metro.query_ball_point(hex_xy, r=1000.0, return_length=True)
+    bus_500 = t_bus.query_ball_point(hex_xy, r=500.0, return_length=True)
+    col_1k = t_colegios.query_ball_point(hex_xy, r=1000.0, return_length=True)
+    col_pag_1k = t_col_pag.query_ball_point(hex_xy, r=1000.0, return_length=True)
+    col_sub_1k = t_col_sub.query_ball_point(hex_xy, r=1000.0, return_length=True)
+    col_mun_1k = t_col_mun.query_ball_point(hex_xy, r=1000.0, return_length=True)
+    salud_1500 = t_salud.query_ball_point(hex_xy, r=1500.0, return_length=True)
+    urg_2k = t_urg.query_ball_point(hex_xy, r=2000.0, return_length=True)
+    sup_1k = t_super.query_ball_point(hex_xy, r=1000.0, return_length=True)
+    far_1k = t_farma.query_ball_point(hex_xy, r=1000.0, return_length=True)
+    par_1k = t_parque.query_ball_point(hex_xy, r=1000.0, return_length=True)
+
+    hex_records = []
+    for i, (cx, cy, lon, lat, cod) in enumerate(kept):
+        m_dist = float(metro_dists[i])
+        m_1k = int(metro_1k[i])
+        b_500 = int(bus_500[i])
+        c_1k = int(col_1k[i])
+        cp_1k = int(col_pag_1k[i])
+        cs_1k = int(col_sub_1k[i])
+        cm_1k = int(col_mun_1k[i])
+        s_dist = float(salud_dists[i])
+        s_1500 = int(salud_1500[i])
+        u_2k = int(urg_2k[i])
+        sp_1k = int(sup_1k[i])
+        fm_1k = int(far_1k[i])
+        pk_1k = int(par_1k[i])
+
+        # Sub-scores (0-100)
+        s_metro_dist = 100.0 * math.exp(-m_dist / 1900.0)
+        s_metro_cnt = 100.0 * min(m_1k / 2.0, 1.0)
+        s_bus = 100.0 * min(b_500 / 12.0, 1.0)
+        score_transporte = round(min(100.0, 0.65 * s_metro_dist + 0.10 * s_metro_cnt + 0.25 * s_bus), 1)
+
+        depe_div = sum(1 for x in (cp_1k, cs_1k, cm_1k) if x > 0)
+        s_edu_base = 100.0 * (1.0 - math.exp(-c_1k / 5.5))
+        score_educacion = round(min(100.0, 0.88 * s_edu_base + 12.0 * (depe_div / 3.0)), 1)
+
+        s_salud_dist = 100.0 * math.exp(-s_dist / 1400.0)
+        s_salud_cnt = 100.0 * (1.0 - math.exp(-s_1500 / 4.5))
+        s_urg = 100.0 * (1.0 - math.exp(-u_2k / 2.0))
+        score_salud = round(min(100.0, 0.45 * s_salud_dist + 0.25 * s_salud_cnt + 0.30 * s_urg), 1)
+
+        s_sup = 100.0 * (1.0 - math.exp(-sp_1k / 2.0))
+        s_far = 100.0 * (1.0 - math.exp(-fm_1k / 4.0))
+        s_pk = 100.0 * (1.0 - math.exp(-pk_1k / 3.5))
+        score_servicios = round(min(100.0, 0.40 * s_sup + 0.25 * s_far + 0.35 * s_pk), 1)
+
+        score_seguridad = cead_map[cod]["score_seguridad"]
+
+        # Raw micro-accessibility index used to modulate comuna reference price
+        micro_access = 0.45 * score_transporte + 0.35 * score_servicios + 0.20 * score_salud
+
+        hex_records.append({
+            "hex_id": f"hx_{cod}_{i:04d}",
+            "cx": cx,
+            "cy": cy,
+            "lon": lon,
+            "lat": lat,
+            "cod_comuna": cod,
+            "comuna": comuna_names[cod],
+            "metro_dist_m": int(round(m_dist)),
+            "metro_cercano": metro[int(metro_idxs[i])]["nombre"],
+            "metro_1km": m_1k,
+            "paraderos_500m": b_500,
+            "colegios_1km": c_1k,
+            "colegios_pagados_1km": cp_1k,
+            "colegios_subv_1km": cs_1k,
+            "colegios_mun_1km": cm_1k,
+            "salud_dist_m": int(round(s_dist)),
+            "salud_cercano": salud[int(salud_idxs[i])]["nombre"],
+            "salud_1500m": s_1500,
+            "urgencia_2km": u_2k,
+            "supermercados_1km": sp_1k,
+            "farmacias_1km": fm_1k,
+            "parques_1km": pk_1k,
+            "score_transporte": score_transporte,
+            "score_educacion": score_educacion,
+            "score_salud": score_salud,
+            "score_servicios": score_servicios,
+            "score_seguridad": score_seguridad,
+            "micro_access": micro_access,
+        })
+
+    # Normalize micro-zone price multiplier per comuna to [0.85, 1.20] with mean 1.00
+    df_hex = pd.DataFrame(hex_records)
+    df_hex["factor_micro_precio"] = 1.0
+    for cod, grp in df_hex.groupby("cod_comuna"):
+        vals = grp["micro_access"].to_numpy(dtype=float)
+        if len(vals) > 1 and np.std(vals) > 1e-6:
+            z = (vals - np.mean(vals)) / np.std(vals)
+            raw_mult = np.clip(1.0 + 0.08 * z, 0.85, 1.20)
+            norm_mult = np.clip(raw_mult / np.mean(raw_mult), 0.85, 1.20)
+        else:
+            norm_mult = np.ones_like(vals)
+        df_hex.loc[grp.index, "factor_micro_precio"] = np.round(norm_mult, 3)
+
+    hex_features = []
+    for row in df_hex.to_dict(orient="records"):
+        cod = row["cod_comuna"]
+        p_base = prices_map[cod]
+        mult = row["factor_micro_precio"]
+        props = {
+            "hex_id": row["hex_id"],
+            "cod_comuna": cod,
+            "comuna": row["comuna"],
+            "lon": row["lon"],
+            "lat": row["lat"],
+            "metro_dist_m": row["metro_dist_m"],
+            "metro_cercano": row["metro_cercano"],
+            "metro_1km": row["metro_1km"],
+            "paraderos_500m": row["paraderos_500m"],
+            "colegios_1km": row["colegios_1km"],
+            "colegios_pagados_1km": row["colegios_pagados_1km"],
+            "colegios_subv_1km": row["colegios_subv_1km"],
+            "colegios_mun_1km": row["colegios_mun_1km"],
+            "salud_dist_m": row["salud_dist_m"],
+            "salud_cercano": row["salud_cercano"],
+            "salud_1500m": row["salud_1500m"],
+            "urgencia_2km": row["urgencia_2km"],
+            "supermercados_1km": row["supermercados_1km"],
+            "farmacias_1km": row["farmacias_1km"],
+            "parques_1km": row["parques_1km"],
+            "score_transporte": row["score_transporte"],
+            "score_educacion": row["score_educacion"],
+            "score_salud": row["score_salud"],
+            "score_servicios": row["score_servicios"],
+            "score_seguridad": row["score_seguridad"],
+            "factor_micro_precio": row["factor_micro_precio"],
+            "venta_uf_m2_depto": round(p_base["venta_uf_m2_depto"] * mult, 1),
+            "venta_uf_m2_casa": round(p_base["venta_uf_m2_casa"] * mult, 1),
+            "arriendo_clp_m2_depto": int(round((p_base["arriendo_clp_m2_depto"] * mult) / 100.0) * 100),
+            "arriendo_clp_m2_casa": int(round((p_base["arriendo_clp_m2_casa"] * mult) / 100.0) * 100),
+        }
+        hex_features.append({
+            "type": "Feature",
+            "geometry": {"type": "Polygon", "coordinates": [make_hex_polygon(row["cx"], row["cy"], HEX_RADIUS_M)]},
+            "properties": props,
+        })
+
+    # Count POIs per comuna for macro properties
+    def count_by_comuna(items: list[dict]) -> dict[int, int]:
+        counts: dict[int, int] = {}
+        for p in items:
+            c = p["cod_comuna"]
+            counts[c] = counts.get(c, 0) + 1
+        return counts
+
+    cnt_metro = count_by_comuna(metro)
+    cnt_salud = count_by_comuna(salud)
+    cnt_col = count_by_comuna(colegios)
+    cnt_sup = count_by_comuna(supermercados)
+    cnt_far = count_by_comuna(farmacias)
+    cnt_pk = count_by_comuna(parques)
+
+    out_comunas = []
+    for f in comunas_features:
+        cod = int(f["properties"]["cod_comuna"])
+        grp = df_hex[df_hex["cod_comuna"] == cod]
+        p_base = prices_map[cod]
+        sec = cead_map[cod]
+        clon, clat = compute_centroid_lonlat(f["geometry"])
+        props = {
+            "cod_comuna": cod,
+            "comuna": f["properties"]["Comuna"],
+            "provincia": f["properties"]["Provincia"],
+            "area_km2": compute_area_km2(f["geometry"]),
+            "lon": clon,
+            "lat": clat,
+            "poblacion": sec["poblacion"],
+            "cead_periodo": sec["cead_periodo"],
+            "delitos_total": sec["delitos_total"],
+            "delitos_dmcs": sec["delitos_dmcs"],
+            "delitos_tasa_100k": sec["delitos_tasa_100k"],
+            "dmcs_tasa_100k": sec["dmcs_tasa_100k"],
+            "violencia_tasa_100k": sec["violencia_tasa_100k"],
+            "score_seguridad": sec["score_seguridad"],
+            "score_transporte": round(float(grp["score_transporte"].mean()), 1),
+            "score_educacion": round(float(grp["score_educacion"].mean()), 1),
+            "score_salud": round(float(grp["score_salud"].mean()), 1),
+            "score_servicios": round(float(grp["score_servicios"].mean()), 1),
+            "metro_dist_mediana_m": int(round(float(grp["metro_dist_m"].median()))),
+            "estaciones_metro_total": cnt_metro.get(cod, 0),
+            "colegios_total": cnt_col.get(cod, 0),
+            "salud_total": cnt_salud.get(cod, 0),
+            "supermercados_total": cnt_sup.get(cod, 0),
+            "farmacias_total": cnt_far.get(cod, 0),
+            "parques_total": cnt_pk.get(cod, 0),
+            "hex_count": int(len(grp)),
+            "venta_uf_m2_depto": p_base["venta_uf_m2_depto"],
+            "venta_uf_m2_casa": p_base["venta_uf_m2_casa"],
+            "arriendo_clp_m2_depto": p_base["arriendo_clp_m2_depto"],
+            "arriendo_clp_m2_casa": p_base["arriendo_clp_m2_casa"],
+            "es_precio_referencial": True,
+        }
+        out_comunas.append({
+            "type": "Feature",
+            "geometry": f["geometry"],
+            "properties": props,
+        })
+
+    def write_json(name: str, obj: dict) -> int:
+        path = OUT_DIR / name
+        text = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+        path.write_text(text, encoding="utf-8")
+        size = path.stat().st_size
+        print(f"  [OUT] {name}: {size / 1024:.1f} KB")
+        return size
+
+    print("\nExportando GeoJSON optimizados...")
+    sizes = {
+        "comunas_gran_santiago.geojson": write_json(
+            "comunas_gran_santiago.geojson", {"type": "FeatureCollection", "features": out_comunas}
+        ),
+        "hexagons_gran_santiago.geojson": write_json(
+            "hexagons_gran_santiago.geojson", {"type": "FeatureCollection", "features": hex_features}
+        ),
+        "pois_metro.geojson": write_json("pois_metro.geojson", to_feature_collection(metro)),
+        "pois_salud.geojson": write_json("pois_salud.geojson", to_feature_collection(salud)),
+        "pois_educacion.geojson": write_json("pois_educacion.geojson", to_feature_collection(colegios)),
+        "pois_servicios.geojson": write_json(
+            "pois_servicios.geojson", to_feature_collection(supermercados + farmacias + parques)
+        ),
+    }
+
+    metadata = {
+        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "region": "Gran Santiago (37 comunas)",
+        "hex_radius_m": HEX_RADIUS_M,
+        "counts": {
+            "comunas": len(out_comunas),
+            "hexagons": len(hex_features),
+            "metro": len(metro),
+            "salud": len(salud),
+            "educacion": len(colegios),
+            "supermercados": len(supermercados),
+            "farmacias": len(farmacias),
+            "parques": len(parques),
+            "paraderos_bus_indexados": int(len(bus_xy)),
+        },
+        "file_sizes_bytes": sizes,
+        "cead_periodo": cead_period,
+        "precios_referencia": prices_raw["metadata"],
+        "fuentes": {
+            "limites_comunales": "caracena/chile-geojson (base BCN / IDE Chile)",
+            "seguridad": f"CEAD Subsecretaría de Prevención del Delito ({cead_period}) vía bastianolea/delincuencia_chile + proyecciones población INE",
+            "salud": "DEIS / MINSAL — Establecimientos de Salud Vigentes (datos.gob.cl)",
+            "educacion": "MINEDUC — Directorio Oficial de Establecimientos Educacionales 2026",
+            "transporte_y_servicios": "OpenStreetMap (Overpass API) — Metro, paraderos bus, supermercados, farmacias y parques",
+        },
+        "formulas_scores": {
+            "score_seguridad": "Inverso de log(dmcs_tasa_100k) escalado robusto P5-P95 a [10, 95] por comuna",
+            "score_transporte": "65% exp(-metro_dist_m/1900) + 10% metro_1km/2 + 25% paraderos_500m/12",
+            "score_educacion": "88% (1-exp(-colegios_1km/5.5)) + 12% diversidad_dependencias/3",
+            "score_salud": "45% exp(-salud_dist_m/1400) + 25% (1-exp(-salud_1500m/4.5)) + 30% (1-exp(-urgencia_2km/2))",
+            "score_servicios": "40% (1-exp(-super_1km/2)) + 25% (1-exp(-farma_1km/4)) + 35% (1-exp(-parques_1km/3.5))",
+            "factor_micro_precio": "Proxy de accesibilidad local normalizado a media 1.00 por comuna, acotado [0.85, 1.20]",
+        },
+    }
+    (OUT_DIR / "metadata.json").write_text(json.dumps(metadata, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"  [OUT] metadata.json")
+
+
+if __name__ == "__main__":
+    main()

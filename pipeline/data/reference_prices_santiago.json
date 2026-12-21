@@ -1,0 +1,53 @@
+{
+  "metadata": {
+    "uf_clp_referencia": 39500,
+    "fecha_actualizacion": "2026-12",
+    "es_estimado_referencial": true,
+    "metodologia": "Valores comunales referenciales de mercado para el Gran Santiago (Pieza A), calibrados con informes públicos trimestrales (CChC, informes de portales inmobiliarios y análisis sectoriales). Dentro de cada comuna se aplica un multiplicador micro-zonal acotado [0.85, 1.20] normalizado a media 1.00 según accesibilidad local (Metro, servicios y parques). Todas las cifras deben mostrarse como valor referencial estimado.",
+    "fuentes_referencia": [
+      "Cámara Chilena de la Construcción (CChC) — Informes trimestrales de vivienda",
+      "Informes públicos de mercado Gran Santiago (Portal Inmobiliario / TocToc / HousePricing)",
+      "Ajuste relativo interno: proxy de accesibilidad urbana (pendiente calibrar con Áreas Homogéneas SII)"
+    ],
+    "pendiente_mejora": "Reemplazar o calibrar con Áreas Homogéneas del SII y fuentes licenciadas de transacciones efectivas (CBR)."
+  },
+  "comunas": [
+    {"cod_comuna": 13101, "comuna": "Santiago", "venta_uf_m2_depto": 80.0, "venta_uf_m2_casa": 74.0, "arriendo_clp_m2_depto": 10800, "arriendo_clp_m2_casa": 9500},
+    {"cod_comuna": 13102, "comuna": "Cerrillos", "venta_uf_m2_depto": 56.0, "venta_uf_m2_casa": 51.0, "arriendo_clp_m2_depto": 8000, "arriendo_clp_m2_casa": 6900},
+    {"cod_comuna": 13103, "comuna": "Cerro Navia", "venta_uf_m2_depto": 48.0, "venta_uf_m2_casa": 44.0, "arriendo_clp_m2_depto": 7000, "arriendo_clp_m2_casa": 6000},
+    {"cod_comuna": 13104, "comuna": "Conchalí", "venta_uf_m2_depto": 55.0, "venta_uf_m2_casa": 49.0, "arriendo_clp_m2_depto": 7800, "arriendo_clp_m2_casa": 6600},
+    {"cod_comuna": 13105, "comuna": "El Bosque", "venta_uf_m2_depto": 49.0, "venta_uf_m2_casa": 45.0, "arriendo_clp_m2_depto": 7100, "arriendo_clp_m2_casa": 6100},
+    {"cod_comuna": 13106, "comuna": "Estación Central", "venta_uf_m2_depto": 60.0, "venta_uf_m2_casa": 53.0, "arriendo_clp_m2_depto": 8800, "arriendo_clp_m2_casa": 7300},
+    {"cod_comuna": 13107, "comuna": "Huechuraba", "venta_uf_m2_depto": 74.0, "venta_uf_m2_casa": 68.0, "arriendo_clp_m2_depto": 9900, "arriendo_clp_m2_casa": 8800},
+    {"cod_comuna": 13108, "comuna": "Independencia", "venta_uf_m2_depto": 64.0, "venta_uf_m2_casa": 57.0, "arriendo_clp_m2_depto": 9200, "arriendo_clp_m2_casa": 7700},
+    {"cod_comuna": 13109, "comuna": "La Cisterna", "venta_uf_m2_depto": 60.0, "venta_uf_m2_casa": 54.0, "arriendo_clp_m2_depto": 8700, "arriendo_clp_m2_casa": 7400},
+    {"cod_comuna": 13110, "comuna": "La Florida", "venta_uf_m2_depto": 65.0, "venta_uf_m2_casa": 57.0, "arriendo_clp_m2_depto": 9100, "arriendo_clp_m2_casa": 7600},
+    {"cod_comuna": 13111, "comuna": "La Granja", "venta_uf_m2_depto": 51.0, "venta_uf_m2_casa": 46.0, "arriendo_clp_m2_depto": 7300, "arriendo_clp_m2_casa": 6200},
+    {"cod_comuna": 13112, "comuna": "La Pintana", "venta_uf_m2_depto": 46.0, "venta_uf_m2_casa": 42.0, "arriendo_clp_m2_depto": 6700, "arriendo_clp_m2_casa": 5700},
+    {"cod_comuna": 13113, "comuna": "La Reina", "venta_uf_m2_depto": 84.0, "venta_uf_m2_casa": 79.0, "arriendo_clp_m2_depto": 11200, "arriendo_clp_m2_casa": 10000},
+    {"cod_comuna": 13114, "comuna": "Las Condes", "venta_uf_m2_depto": 104.0, "venta_uf_m2_casa": 95.0, "arriendo_clp_m2_depto": 14100, "arriendo_clp_m2_casa": 12200},
+    {"cod_comuna": 13115, "comuna": "Lo Barnechea", "venta_uf_m2_depto": 106.0, "venta_uf_m2_casa": 94.0, "arriendo_clp_m2_depto": 14200, "arriendo_clp_m2_casa": 12000},
+    {"cod_comuna": 13116, "comuna": "Lo Espejo", "venta_uf_m2_depto": 48.0, "venta_uf_m2_casa": 43.0, "arriendo_clp_m2_depto": 6900, "arriendo_clp_m2_casa": 5900},
+    {"cod_comuna": 13117, "comuna": "Lo Prado", "venta_uf_m2_depto": 53.0, "venta_uf_m2_casa": 48.0, "arriendo_clp_m2_depto": 7600, "arriendo_clp_m2_casa": 6500},
+    {"cod_comuna": 13118, "comuna": "Macul", "venta_uf_m2_depto": 70.0, "venta_uf_m2_casa": 63.0, "arriendo_clp_m2_depto": 9700, "arriendo_clp_m2_casa": 8200},
+    {"cod_comuna": 13119, "comuna": "Maipú", "venta_uf_m2_depto": 58.0, "venta_uf_m2_casa": 52.0, "arriendo_clp_m2_depto": 8100, "arriendo_clp_m2_casa": 7000},
+    {"cod_comuna": 13120, "comuna": "Ñuñoa", "venta_uf_m2_depto": 87.0, "venta_uf_m2_casa": 80.0, "arriendo_clp_m2_depto": 11900, "arriendo_clp_m2_casa": 10400},
+    {"cod_comuna": 13121, "comuna": "Pedro Aguirre Cerda", "venta_uf_m2_depto": 54.0, "venta_uf_m2_casa": 49.0, "arriendo_clp_m2_depto": 7700, "arriendo_clp_m2_casa": 6600},
+    {"cod_comuna": 13122, "comuna": "Peñalolén", "venta_uf_m2_depto": 68.0, "venta_uf_m2_casa": 64.0, "arriendo_clp_m2_depto": 9100, "arriendo_clp_m2_casa": 8300},
+    {"cod_comuna": 13123, "comuna": "Providencia", "venta_uf_m2_depto": 98.0, "venta_uf_m2_casa": 92.0, "arriendo_clp_m2_depto": 13500, "arriendo_clp_m2_casa": 11800},
+    {"cod_comuna": 13124, "comuna": "Pudahuel", "venta_uf_m2_depto": 55.0, "venta_uf_m2_casa": 49.0, "arriendo_clp_m2_depto": 7800, "arriendo_clp_m2_casa": 6700},
+    {"cod_comuna": 13125, "comuna": "Quilicura", "venta_uf_m2_depto": 54.0, "venta_uf_m2_casa": 49.0, "arriendo_clp_m2_depto": 7700, "arriendo_clp_m2_casa": 6600},
+    {"cod_comuna": 13126, "comuna": "Quinta Normal", "venta_uf_m2_depto": 59.0, "venta_uf_m2_casa": 53.0, "arriendo_clp_m2_depto": 8400, "arriendo_clp_m2_casa": 7100},
+    {"cod_comuna": 13127, "comuna": "Recoleta", "venta_uf_m2_depto": 61.0, "venta_uf_m2_casa": 55.0, "arriendo_clp_m2_depto": 8600, "arriendo_clp_m2_casa": 7300},
+    {"cod_comuna": 13128, "comuna": "Renca", "venta_uf_m2_depto": 50.0, "venta_uf_m2_casa": 45.0, "arriendo_clp_m2_depto": 7200, "arriendo_clp_m2_casa": 6100},
+    {"cod_comuna": 13129, "comuna": "San Joaquín", "venta_uf_m2_depto": 62.0, "venta_uf_m2_casa": 56.0, "arriendo_clp_m2_depto": 8800, "arriendo_clp_m2_casa": 7500},
+    {"cod_comuna": 13130, "comuna": "San Miguel", "venta_uf_m2_depto": 70.0, "venta_uf_m2_casa": 64.0, "arriendo_clp_m2_depto": 9800, "arriendo_clp_m2_casa": 8400},
+    {"cod_comuna": 13131, "comuna": "San Ramón", "venta_uf_m2_depto": 48.0, "venta_uf_m2_casa": 44.0, "arriendo_clp_m2_depto": 7000, "arriendo_clp_m2_casa": 6000},
+    {"cod_comuna": 13132, "comuna": "Vitacura", "venta_uf_m2_depto": 112.0, "venta_uf_m2_casa": 103.0, "arriendo_clp_m2_depto": 15100, "arriendo_clp_m2_casa": 13100},
+    {"cod_comuna": 13201, "comuna": "Puente Alto", "venta_uf_m2_depto": 54.0, "venta_uf_m2_casa": 49.0, "arriendo_clp_m2_depto": 7700, "arriendo_clp_m2_casa": 6600},
+    {"cod_comuna": 13301, "comuna": "Colina", "venta_uf_m2_depto": 68.0, "venta_uf_m2_casa": 64.0, "arriendo_clp_m2_depto": 9000, "arriendo_clp_m2_casa": 8200},
+    {"cod_comuna": 13302, "comuna": "Lampa", "venta_uf_m2_depto": 52.0, "venta_uf_m2_casa": 48.0, "arriendo_clp_m2_depto": 7200, "arriendo_clp_m2_casa": 6400},
+    {"cod_comuna": 13401, "comuna": "San Bernardo", "venta_uf_m2_depto": 52.0, "venta_uf_m2_casa": 47.0, "arriendo_clp_m2_depto": 7400, "arriendo_clp_m2_casa": 6300},
+    {"cod_comuna": 13604, "comuna": "Padre Hurtado", "venta_uf_m2_depto": 54.0, "venta_uf_m2_casa": 49.0, "arriendo_clp_m2_depto": 7500, "arriendo_clp_m2_casa": 6500}
+  ]
+}

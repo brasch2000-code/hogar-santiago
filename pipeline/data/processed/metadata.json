@@ -1,0 +1,52 @@
+{
+  "generated_at_utc": "2026-12-21T05:09:24.055856+00:00",
+  "region": "Gran Santiago (37 comunas)",
+  "hex_radius_m": 450.0,
+  "counts": {
+    "comunas": 37,
+    "hexagons": 2531,
+    "metro": 127,
+    "salud": 839,
+    "educacion": 2705,
+    "supermercados": 508,
+    "farmacias": 1224,
+    "parques": 1787,
+    "paraderos_bus_indexados": 12147
+  },
+  "file_sizes_bytes": {
+    "comunas_gran_santiago.geojson": 99779,
+    "hexagons_gran_santiago.geojson": 2313707,
+    "pois_metro.geojson": 22534,
+    "pois_salud.geojson": 246139,
+    "pois_educacion.geojson": 786936,
+    "pois_servicios.geojson": 746499
+  },
+  "cead_periodo": "2025",
+  "precios_referencia": {
+    "uf_clp_referencia": 39500,
+    "fecha_actualizacion": "2026-12",
+    "es_estimado_referencial": true,
+    "metodologia": "Valores comunales referenciales de mercado para el Gran Santiago (Pieza A), calibrados con informes públicos trimestrales (CChC, informes de portales inmobiliarios y análisis sectoriales). Dentro de cada comuna se aplica un multiplicador micro-zonal acotado [0.85, 1.20] normalizado a media 1.00 según accesibilidad local (Metro, servicios y parques). Todas las cifras deben mostrarse como valor referencial estimado.",
+    "fuentes_referencia": [
+      "Cámara Chilena de la Construcción (CChC) — Informes trimestrales de vivienda",
+      "Informes públicos de mercado Gran Santiago (Portal Inmobiliario / TocToc / HousePricing)",
+      "Ajuste relativo interno: proxy de accesibilidad urbana (pendiente calibrar con Áreas Homogéneas SII)"
+    ],
+    "pendiente_mejora": "Reemplazar o calibrar con Áreas Homogéneas del SII y fuentes licenciadas de transacciones efectivas (CBR)."
+  },
+  "fuentes": {
+    "limites_comunales": "caracena/chile-geojson (base BCN / IDE Chile)",
+    "seguridad": "CEAD Subsecretaría de Prevención del Delito (2025) vía bastianolea/delincuencia_chile + proyecciones población INE",
+    "salud": "DEIS / MINSAL — Establecimientos de Salud Vigentes (datos.gob.cl)",
+    "educacion": "MINEDUC — Directorio Oficial de Establecimientos Educacionales 2026",
+    "transporte_y_servicios": "OpenStreetMap (Overpass API) — Metro, paraderos bus, supermercados, farmacias y parques"
+  },
+  "formulas_scores": {
+    "score_seguridad": "Inverso de log(dmcs_tasa_100k) escalado robusto P5-P95 a [10, 95] por comuna",
+    "score_transporte": "65% exp(-metro_dist_m/1900) + 10% metro_1km/2 + 25% paraderos_500m/12",
+    "score_educacion": "88% (1-exp(-colegios_1km/5.5)) + 12% diversidad_dependencias/3",
+    "score_salud": "45% exp(-salud_dist_m/1400) + 25% (1-exp(-salud_1500m/4.5)) + 30% (1-exp(-urgencia_2km/2))",
+    "score_servicios": "40% (1-exp(-super_1km/2)) + 25% (1-exp(-farma_1km/4)) + 35% (1-exp(-parques_1km/3.5))",
+    "factor_micro_precio": "Proxy de accesibilidad local normalizado a media 1.00 por comuna, acotado [0.85, 1.20]"
+  }
+}
