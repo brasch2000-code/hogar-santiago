@@ -246,6 +246,8 @@ export function ComparisonModal({
                   <td className="bg-slate-50 px-3 py-2 font-semibold text-slate-700">Precio total / unitario</td>
                   {items.map(({ item, evaluated }) => {
                     const op = item.kind === "property" ? item.property.operacion : prefs.operacion;
+                    const tip = item.kind === "property" ? item.property.tipologia : prefs.tipologia;
+                    const h = item.kind === "comuna" ? null : item.kind === "property" ? item.hex : item.props;
                     const tot =
                       op === "arriendo"
                         ? `${formatCLP(evaluated.precioTotalEstimado)}/mes`
@@ -255,12 +257,27 @@ export function ComparisonModal({
                         ? `${formatCLP(evaluated.precioM2)}/m²`
                         : `${formatUF(evaluated.precioM2, 1)}/m²`;
                     const d = Math.round(evaluated.diffPresupuestoPct);
+                    const siiFactor = h
+                      ? tip === "depto"
+                        ? h.factor_micro_precio_depto
+                        : h.factor_micro_precio_casa
+                      : null;
                     return (
                       <td key={item.key} className="px-3 py-2">
                         <div className="font-bold text-slate-900">{tot}</div>
                         <div className="text-[11px] text-slate-500">
                           {unit} · {item.kind === "property" ? "Real" : "Ref. Pieza A"}
                         </div>
+                        {h && siiFactor !== null && (
+                          <div className="mt-0.5 text-[10px] text-slate-600">
+                            SII 2026: <strong>{h.sii_ah_codigo}</strong> · Suelo{" "}
+                            {h.sii_vut_uf_m2.toLocaleString("es-CL", {
+                              minimumFractionDigits: 1,
+                              maximumFractionDigits: 1,
+                            })}{" "}
+                            UF/m² · Cat. {h.sii_cat_constructiva} · ×{siiFactor.toFixed(2).replace(".", ",")}
+                          </div>
+                        )}
                         <div
                           className={`mt-0.5 text-[10px] font-semibold ${
                             d <= 0 ? "text-emerald-700" : "text-rose-700"

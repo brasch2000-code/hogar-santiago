@@ -1,5 +1,5 @@
 {
-  "generated_at_utc": "2026-12-21T17:55:50.142781+00:00",
+  "generated_at_utc": "2026-12-21T19:41:32.439197+00:00",
   "region": "Gran Santiago (37 comunas)",
   "hex_radius_m": 450.0,
   "counts": {
@@ -19,11 +19,15 @@
     "farmacias": 1224,
     "parques": 1787,
     "paraderos_bus_indexados": 12147,
-    "cuadrantes_rm": 325
+    "cuadrantes_rm": 325,
+    "sii_ah_unicas": 442,
+    "sii_hex_directos": 1672,
+    "sii_hex_comerciales": 18,
+    "sii_hex_interpolados": 843
   },
   "file_sizes_bytes": {
-    "comunas_gran_santiago.geojson": 122969,
-    "hexagons_gran_santiago.geojson": 4885316,
+    "comunas_gran_santiago.geojson": 124673,
+    "hexagons_gran_santiago.geojson": 5430526,
     "pois_metro.geojson": 29589,
     "pois_salud.geojson": 246139,
     "pois_educacion.geojson": 1570900,
@@ -35,6 +39,7 @@
   "stop_periodo": "2025-12-21 a 2026-12-19",
   "paes_periodo": "2026",
   "sned_periodo": "2026-2027",
+  "sii_periodo": "Reavalúo No Agrícola 2026",
   "calidad_escolar_calibracion": {
     "n_calibracion": 702,
     "r": 0.815,
@@ -46,13 +51,13 @@
     "uf_clp_referencia": 39500,
     "fecha_actualizacion": "2026-12",
     "es_estimado_referencial": true,
-    "metodologia": "Valores comunales referenciales de mercado para el Gran Santiago (Pieza A), calibrados con informes públicos trimestrales (CChC, informes de portales inmobiliarios y análisis sectoriales). Dentro de cada comuna se aplica un multiplicador micro-zonal acotado [0.85, 1.20] normalizado a media 1.00 según accesibilidad local (Metro, servicios y parques). Todas las cifras deben mostrarse como valor referencial estimado.",
+    "metodologia": "Valores comunales referenciales de mercado para el Gran Santiago (Pieza A), calibrados con informes públicos 2025-2026 (CChC, Portal Inmobiliario / Mercado Libre, TocToc y cierres SII vía HousePricing). Dentro de cada comuna se aplican multiplicadores micro-zonales diferenciados para Depto [0.75, 1.32] y Casa [0.65, 1.48], normalizados a media 1.00, usando Áreas Homogéneas del SII (Reavalúo No Agrícola 2026: valor unitario de suelo VUT, categoría constructiva y densificación) con interpolación IDW en zonas no residenciales. Todas las cifras deben mostrarse como valor referencial estimado.",
     "fuentes_referencia": [
+      "Servicio de Impuestos Internos (SII) — Reavalúo No Agrícola 2026 (Áreas Homogéneas, VUT suelo, categoría constructiva y densidad)",
       "Cámara Chilena de la Construcción (CChC) — Informes trimestrales de vivienda",
-      "Informes públicos de mercado Gran Santiago (Portal Inmobiliario / TocToc / HousePricing)",
-      "Ajuste relativo interno: proxy de accesibilidad urbana (pendiente calibrar con Áreas Homogéneas SII)"
+      "Informes públicos de mercado Gran Santiago 2025-2026 (Portal Inmobiliario / Mercado Libre, TocToc, HousePricing)"
     ],
-    "pendiente_mejora": "Reemplazar o calibrar con Áreas Homogéneas del SII y fuentes licenciadas de transacciones efectivas (CBR)."
+    "pendiente_mejora": "Evaluar fuentes licenciadas de transacciones efectivas (CBR) o alianzas con corredoras para complementar valores de cierre."
   },
   "fuentes": {
     "limites_comunales": "caracena/chile-geojson (base BCN / IDE Chile)",
@@ -64,7 +69,8 @@
     "educacion": "MINEDUC — Directorio Oficial de Establecimientos Educacionales 2026",
     "calidad_escolar": "MINEDUC Datos Abiertos — PAES 2026 (Inscritos y Puntajes) + SNED 2026-2027 (EFECTIVR basado en SIMCE y Excelencia Académica)",
     "parvularia": "Geoportal IDE Chile (MINEDUC / JUNJI / Fundación Integra) + Resumen Educación Parvularia 2025",
-    "transporte_y_servicios": "OpenStreetMap (Overpass API) — Metro (con 17 combinaciones), paraderos bus, supermercados, farmacias y parques"
+    "transporte_y_servicios": "OpenStreetMap (Overpass API) — Metro (con 17 combinaciones), paraderos bus, supermercados, farmacias y parques",
+    "precios_suelo_sii": "Servicio de Impuestos Internos (SII) — MapasUI Áreas Homogéneas Reavalúo No Agrícola 2026 (VUT suelo, categoría constructiva y densificación)"
   },
   "formulas_scores": {
     "score_seguridad": "Comuna: 65% score_enusc + 35% score_gravedad_cead ([12, 96]). Micro: ancla comunal + modulación intra-comunal STOP 12m acotada ±15 pts (z-score de log1p(2*RV + 1.5*Les + RF), media 0 por comuna; hurtos solo referencia), rango [5, 98]",
@@ -73,6 +79,7 @@
     "score_educacion": "80% score_colegios (80% score_calidad_colegios + 20% score_acceso_colegios en 2 km) + 20% score_parvularia (40% dist jardín + 35% jardines 1 km + 25% salas cuna 1 km)",
     "score_salud": "45% exp(-salud_dist_m/1400) + 25% (1-exp(-salud_1500m/4.5)) + 30% (1-exp(-urgencia_2km/2))",
     "score_servicios": "40% (1-exp(-super_1km/2)) + 25% (1-exp(-farma_1km/4)) + 35% (1-exp(-parques_1km/3.5))",
-    "factor_micro_precio": "Proxy de accesibilidad local normalizado a media 1.00 por comuna, acotado [0.85, 1.20]"
+    "factor_micro_precio_depto": "SII Reavalúo 2026 (H/X directo, C acotado a 1.15*P90 H/X, IDW 3 vecinos en no residenciales); exp(0.28*ln(VUT/gmean) + 0.08*Y_tilde + 0.025*z_acc_dep), acotado [0.75, 1.32], media 1.00 por comuna",
+    "factor_micro_precio_casa": "SII Reavalúo 2026; exp(0.42*ln(VUT/gmean) + 0.22*Y_tilde - 0.12*Z_tilde + 0.025*z_acc_cas), acotado [0.65, 1.48], media 1.00 por comuna"
   }
 }

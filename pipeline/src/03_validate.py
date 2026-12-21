@@ -72,8 +72,10 @@ def main() -> int:
         "score_educacion",
         "venta_uf_m2_depto",
         "arriendo_clp_m2_depto",
+        "sii_vut_mediana_uf_m2",
+        "sii_ah_count",
     ]
-    check(not df_c[req_c].isna().any().any(), "Comunas: sin nulos en seguridad (ENUSC/CEAD), calidad escolar ni precios", errors)
+    check(not df_c[req_c].isna().any().any(), "Comunas: sin nulos en seguridad (ENUSC/CEAD), calidad escolar, SII ni precios", errors)
 
     # Sanity checks de seguridad compuestos
     sec_by_name = dict(zip(df_c["comuna"], df_c["score_seguridad"]))
@@ -132,11 +134,59 @@ def main() -> int:
         "enusc_vhdv_pct",
         "homicidios_tasa_100k",
         "lesiones_graves_tasa_100k",
+        "factor_micro_precio_depto",
+        "factor_micro_precio_casa",
+        "sii_ah_codigo",
+        "sii_vut_clp_m2",
+        "sii_vut_uf_m2",
+        "sii_cat_constructiva",
+        "sii_densidad",
+        "sii_ah_origen",
     ]
-    check(not df_h[score_cols + extra_nonnull].isna().any().any(), "Hexágonos: sin NaNs/nulos en puntajes ni métricas ENUSC/CEAD/STOP/cuadrante", errors)
+    check(not df_h[score_cols + extra_nonnull].isna().any().any(), "Hexágonos: sin NaNs/nulos en puntajes ni métricas ENUSC/CEAD/STOP/cuadrante/SII", errors)
     for col in score_cols:
         mn, mx = float(df_h[col].min()), float(df_h[col].max())
         check(0.0 <= mn and mx <= 100.0, f"{col} en [0, 100] (min={mn:.1f}, max={mx:.1f})", errors)
+
+    # SII Reavalúo 2026 differentiated price factor checks
+    fd_min, fd_max = float(df_h["factor_micro_precio_depto"].min()), float(df_h["factor_micro_precio_depto"].max())
+    fc_min, fc_max = float(df_h["factor_micro_precio_casa"].min()), float(df_h["factor_micro_precio_casa"].max())
+    check(0.75 <= fd_min and fd_max <= 1.32, f"factor_micro_precio_depto en [0.75, 1.32] (min={fd_min:.3f}, max={fd_max:.3f})", errors)
+    check(0.65 <= fc_min and fc_max <= 1.48, f"factor_micro_precio_casa en [0.65, 1.48] (min={fc_min:.3f}, max={fc_max:.3f})", errors)
+
+    dep_means = df_h.groupby("comuna")["factor_micro_precio_depto"].mean()
+    cas_means = df_h.groupby("comuna")["factor_micro_precio_casa"].mean()
+    check(
+        bool((dep_means.between(0.97, 1.03)).all()),
+        f"Media comunal factor_micro_precio_depto en [0.97, 1.03] (min={dep_means.min():.3f}, max={dep_means.max():.3f})",
+        errors,
+    )
+    check(
+        bool((cas_means.between(0.97, 1.03)).all()),
+        f"Media comunal factor_micro_precio_casa en [0.97, 1.03] (min={cas_means.min():.3f}, max={cas_means.max():.3f})",
+        errors,
+    )
+    direct_or_c = df_h["sii_ah_origen"].isin(["directo", "comercial_acotado"])
+    is_urb = (df_h["paraderos_500m"] >= 3) | (df_h["colegios_1km"] >= 1) | (df_h["supermercados_1km"] >= 1)
+    urb_cov = float(direct_or_c[is_urb].mean())
+    min_com_hxc = int(direct_or_c.groupby(df_h["comuna"]).sum().min())
+    check(
+        urb_cov >= 0.75,
+        f"Cobertura SII H/X/C en trama urbana consolidada >= 75% (got {100.0 * urb_cov:.1f}%, global {100.0 * float(direct_or_c.mean()):.1f}%)",
+        errors,
+    )
+    check(
+        min_com_hxc >= 10,
+        f"Todas las 37 comunas tienen >= 10 hexágonos SII directos/C (mínimo={min_com_hxc})",
+        errors,
+    )
+    std_dep = float(df_h["factor_micro_precio_depto"].std())
+    std_cas = float(df_h["factor_micro_precio_casa"].std())
+    check(
+        std_cas > std_dep,
+        f"Dispersión factor_casa ({std_cas:.3f}) > factor_depto ({std_dep:.3f})",
+        errors,
+    )
 
     d_min, d_max = float(df_h["delta_seguridad_stop"].min()), float(df_h["delta_seguridad_stop"].max())
     check(-15.0 <= d_min and d_max <= 15.0, f"delta_seguridad_stop en [-15, 15] (min={d_min:.1f}, max={d_max:.1f})", errors)
@@ -271,6 +321,25 @@ def main() -> int:
             f"    - Calmado : {hi['score_seguridad']:4.1f} (Δ={hi['delta_seguridad_stop']:+5.1f}) | "
             f"RV={hi['stop_robos_violencia_12m']} Les={hi['stop_lesiones_12m']} RF={hi['stop_robos_fuerza_12m']} | "
             f"{hi['cuadrante_nombre']} · {hi['comisaria_nombre']}"
+        )
+
+    print(f"\n=== CALIBRACIÓN MICRO PRECIOS SII ({meta.get('sii_periodo', '2026')}) ===")
+    for cname in ("Providencia", "Las Condes", "Lo Barnechea", "Ñuñoa", "Santiago", "Puente Alto"):
+        sub_p = df_h[df_h["comuna"] == cname]
+        if sub_p.empty:
+            continue
+        sub_d = sub_p.sort_values("factor_micro_precio_depto")
+        lo_d, hi_d = sub_d.iloc[0], sub_d.iloc[-1]
+        sub_k = sub_p.sort_values("factor_micro_precio_casa")
+        lo_k, hi_k = sub_k.iloc[0], sub_k.iloc[-1]
+        print(f"  {cname} (AH únicas={sub_p['sii_ah_codigo'].nunique()}, directas={(sub_p['sii_ah_origen']=='directo').sum()}/{len(sub_p)}):")
+        print(
+            f"    - Depto: {lo_d['venta_uf_m2_depto']:5.1f} UF/m² (×{lo_d['factor_micro_precio_depto']:.2f} {lo_d['sii_ah_codigo']} {lo_d['sii_vut_uf_m2']:.1f} UF/m² [{lo_d['sii_ah_origen']}]) "
+            f"↔ {hi_d['venta_uf_m2_depto']:5.1f} UF/m² (×{hi_d['factor_micro_precio_depto']:.2f} {hi_d['sii_ah_codigo']} {hi_d['sii_vut_uf_m2']:.1f} UF/m² [{hi_d['sii_ah_origen']}])"
+        )
+        print(
+            f"    - Casa : {lo_k['venta_uf_m2_casa']:5.1f} UF/m² (×{lo_k['factor_micro_precio_casa']:.2f} {lo_k['sii_ah_codigo']} Cat.{lo_k['sii_cat_constructiva']}/Dens.{lo_k['sii_densidad']}) "
+            f"↔ {hi_k['venta_uf_m2_casa']:5.1f} UF/m² (×{hi_k['factor_micro_precio_casa']:.2f} {hi_k['sii_ah_codigo']} Cat.{hi_k['sii_cat_constructiva']}/Dens.{hi_k['sii_densidad']})"
         )
 
     if errors:

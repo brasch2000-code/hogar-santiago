@@ -139,11 +139,17 @@ function drawRadarCanvasDataUrl(
 
 function formatPriceCell(item: CompareItem, ev: EvaluatedZone | PropertyEvaluation, prefs: SearchPreferences): string {
   const op = item.kind === "property" ? item.property.operacion : prefs.operacion;
+  const tip = item.kind === "property" ? item.property.tipologia : prefs.tipologia;
   const m2 = item.kind === "property" ? item.property.superficieM2 : prefs.superficieM2;
   const total =
     op === "arriendo" ? `${formatCLP(ev.precioTotalEstimado)}/mes` : formatUF(ev.precioTotalEstimado, 0);
   const unit = op === "arriendo" ? `${formatCLP(ev.precioM2)}/m²` : `${formatUF(ev.precioM2, 1)}/m²`;
   const tag = item.kind === "property" ? "Real" : "Ref. (Pieza A)";
+  if (item.kind !== "comuna") {
+    const h = item.kind === "property" ? item.hex : item.props;
+    const f = tip === "depto" ? h.factor_micro_precio_depto : h.factor_micro_precio_casa;
+    return `${total}\n${unit} (${m2} m² · ${tag})\nSII 2026: ${h.sii_ah_codigo} · Suelo ${h.sii_vut_uf_m2.toFixed(1).replace(".", ",")} UF/m² · Cat. ${h.sii_cat_constructiva} · ×${f.toFixed(2).replace(".", ",")}`;
+  }
   return `${total}\n${unit} (${m2} m² · ${tag})`;
 }
 
@@ -421,7 +427,7 @@ export async function generateComparisonPdf(params: {
     "• Transporte: OpenStreetMap — 45% distancia al Metro más cercano, 25% distancia a las 17 estaciones de combinación, 10% densidad en 1 km (doble peso a combinación) y 20% paraderos Red en 500 m.",
     `• Educación: 80% colegios (80% calidad académica PAES ${metadata.paes_periodo} + SNED/SIMCE ${metadata.sned_periodo} sobre ${metadata.counts.colegios_evaluados} colegios K-12 evaluados, 20% acceso/diversidad en 2 km) + 20% jardines infantiles y salas cuna (${metadata.counts.jardines_infantiles} jardines, ${metadata.counts.salas_cuna} con sala cuna).`,
     "• Salud: DEIS / MINSAL (839 recintos vigentes). Servicios y parques: OpenStreetMap (supermercados, farmacias y parques).",
-    `• Precios: Las zonas usan valores referenciales estimados (Pieza A, UF ref. $${metadata.precios_referencia.uf_clp_referencia.toLocaleString("es-CL")}). Las opciones marcadas como 'Mi Propiedad (Pieza B)' reflejan precios reales ingresados manualmente por el usuario.`,
+    `• Precios: Ancla comunal referencial 2025-2026 (Pieza A, UF ref. $${metadata.precios_referencia.uf_clp_referencia.toLocaleString("es-CL")}) calibrada a escala micro de forma diferenciada para Depto y Casa con Áreas Homogéneas del SII (${metadata.sii_periodo ?? "Reavalúo No Agrícola 2026"}: valor suelo VUT, categoría constructiva y densificación; IDW en zonas no residenciales). Las opciones 'Mi Propiedad (Pieza B)' reflejan precios reales ingresados manualmente.`,
   ];
   let ny = noteY + 13;
   notes.forEach((line) => {

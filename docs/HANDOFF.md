@@ -5,7 +5,7 @@ Documento de traspaso autocontenido para continuar el desarrollo en una nueva co
 ---
 
 ## 1. Estado Actual del Proyecto
-**Todo el MVP local (Fases 0, 1, 2, 3 + Jardines Infantiles/Salas Cuna + Calidad Académica PAES 2026 & SNED 2026–2027 + Micro-seguridad Carabineros S.T.O.P. & Plan Cuadrante) está completo, validado, probado en navegador con 0 errores de consola y guardado en Git.**
+**Todo el MVP local (Fases 0, 1, 2, 3 + Jardines Infantiles/Salas Cuna + Calidad Académica PAES 2026 & SNED 2026–2027 + Micro-seguridad Carabineros S.T.O.P. & Plan Cuadrante + Calibración micro de precios SII Reavalúo No Agrícola 2026 Depto vs. Casa) está completo, validado, compilado en producción y guardado en Git.**
 
 ### Historial de commits en `d:\Hogar`
 * `2d8506f` — Fase 0 y Fase 1: estructura, pipeline de datos abiertos Gran Santiago y esquema PostGIS.
@@ -15,12 +15,12 @@ Documento de traspaso autocontenido para continuar el desarrollo en una nueva co
 * `92c5dd9` — Integración de **1.340 jardines infantiles y salas cuna** (`639` con sala cuna) en Educación (`65%` colegios + `35%` jardines/SC), capa rosa en el mapa, ficha, comparador, PDF y PostGIS.
 * `396d4d1` — Integración de **calidad académica de colegios (PAES 2026 + SNED 2026–2027 base SIMCE)** sobre `1.561 / 1.610` colegios regulares K-12 (`97,0%`, `r = 0,815`), capa coloreada por calidad, mapa de calor `score_calidad_colegios`, ficha, comparador, PDF y PostGIS.
 * `0cb991c` — Integración de **sectorización micro de seguridad (Carabineros S.T.O.P. 12m + Plan Cuadrante RM en ficha)**: modulación intra-comunal `±15 pts` en torno al ancla ENUSC+CEAD, asignación de Cuadrante/Comisaría en ficha/comparador/PDF (sin capa visual de cuadrantes en el mapa) y PostGIS.
-* *(este commit)* — Regla de continuidad del proyecto en `GEMINI.md` (y regla global en `~/.gemini/GEMINI.md`) para dejar siempre todo verificado, documentado y commiteado al terminar cada cambio.
+* `8b25764` — Regla de continuidad del proyecto en `GEMINI.md` (y regla global en `~/.gemini/GEMINI.md`) para dejar siempre todo verificado, documentado y commiteado al terminar cada cambio.
+* *(este commit)* — **Calibración micro de precios con Áreas Homogéneas del SII (Reavalúo No Agrícola 2026)**: factores diferenciados **Depto** `[0,75; 1,32]` vs. **Casa** `[0,65; 1,48]` usando `VUT 2026`, Categoría Constructiva (`Y`), Densificación (`Z`), filtro residencial `H`/`X`, acotamiento comercial `C` e interpolación IDW en zonas no residenciales; además auditoría y actualización de la tabla base comunal 2025–2026 en `reference_prices_santiago.json`.
 
 **Últimas verificaciones:**
-* `python pipeline/src/03_validate.py` → `VALIDACIÓN EXITOSA` (todos los checks en `[OK]`, `hexagons_gran_santiago.geojson` = `4,66 MB`).
-* `npm run build` en `d:\Hogar\web` → `exit code 0`, 0 errores TypeScript.
-* QA visual en navegador (`http://localhost:3000`) → 0 errores de consola y 0 peticiones fallidas, `Capas` sin toggle de cuadrantes, calor `Seguridad (ENUSC + CEAD + STOP)` con variación intra-comunal en Micro, ficha con bloque `Entorno micro — Carabineros STOP` + Cuadrante/Comisaría, y modal comparador mostrando pros/contras y filas STOP.
+* `python pipeline/src/03_validate.py` → `VALIDACIÓN EXITOSA` (todos los checks en `[OK]`, `hexagons_gran_santiago.geojson` = `5,18 MB`, `442` AH únicas, cobertura trama urbana consolidada `82,9%`, `std(factor_casa)=0,251 > std(factor_depto)=0,168`).
+* `npm run build` en `d:\Hogar\web` → `exit code 0`, 0 errores TypeScript (tras detener `next dev` previo y limpiar `.next`).
 
 ---
 
@@ -94,7 +94,8 @@ d:\Hogar\
 
 ### Conteos validados (`pipeline/data/processed/metadata.json`)
 * **37 comunas** del Gran Santiago (32 Provincia de Santiago + Puente Alto, San Bernardo, Padre Hurtado, Colina y Lampa).
-* **2.533 hexágonos urbanos** (`450 m` de radio; `hexagons_gran_santiago.geojson` = `4,66 MB`).
+* **2.533 hexágonos urbanos** (`450 m` de radio; `hexagons_gran_santiago.geojson` = `5,18 MB`).
+* **Precios de suelo SII (Reavalúo No Agrícola 2026):** `2.533 / 2.533` hexágonos cacheados (`pipeline/data/raw/sii_ah_2026.json`, `2.454` hits 2026 + `64` fallback 2022), **`442` Áreas Homogéneas únicas** (`1.672` directos `H`/`X`, `18` comercial acotado `C`, `843` interpolados IDW en polígonos no residenciales `S`/`I`/`W`/`E`/`T`/`V`). Cobertura directa/comercial en trama urbana consolidada: **`82,9%`** (`1.457 / 1.757`; mínimo `13` hexágonos por comuna en las 37).
 * **127 estaciones de Metro** deduplicadas, con las **17 combinaciones** etiquetadas (`es_combinacion: true`, `lineas_comb`).
 * **839 establecimientos de salud** vigentes (DEIS / MINSAL, `datos.gob.cl`).
 * **2.705 colegios vigentes** (MINEDUC Directorio Oficial 2026): **`1.610` regulares K-12**, **`1.561` evaluados (`97,0%`)**, **`130` de rendimiento Alto (`>= 68`)** y **`443` Excelencia Académica SNED**.
@@ -106,7 +107,10 @@ d:\Hogar\
 * **Seguridad:** **ENUSC 2024 SAE (INE)** (`37/37` comunas) + **CEAD 2025** (12 meses completos) + proyecciones población **INE 2025** + **Carabineros S.T.O.P.** (`2025-12-21` a `2026-12-19`, hexágonos oficiales `600 m`: `55.446` robos c/violencia, `24.509` lesiones, `54.156` robos c/fuerza, `45.638` hurtos ref.) + **Plan Cuadrante RM** (Geoportal IDE Chile WFS, **`325` cuadrantes** asignados a ficha).
 
 ### Fórmulas de sub-puntajes (0–100)
-* **`score_precio`:** Evaluado en el cliente según presupuesto máx. y superficie (`<=70%`: 100 pts; `70–100%`: 100→72; `100–130%`: 72→25; `130–165%`: 25→0). Precios micro = precio comunal Pieza A × `factor_micro_precio` (`[0.85, 1.20]`, media `1.00` por comuna).
+* **`score_precio`:** Evaluado en el cliente según presupuesto máx. y superficie (`<=70%`: 100 pts; `70–100%`: 100→72; `100–130%`: 72→25; `130–165%`: 25→0). Precios micro = precio comunal Pieza A (auditado 2025–2026) × factor diferenciado SII Reavalúo 2026 (media `1.00` por comuna):
+  * **`factor_micro_precio_depto`:** `exp(0.28 * ln(VUT/gmean) + 0.08 * Y_tilde + 0.025 * z_acc_dep)`, acotado `[0.75, 1.32]`.
+  * **`factor_micro_precio_casa`:** `exp(0.42 * ln(VUT/gmean) + 0.22 * Y_tilde - 0.12 * Z_tilde + 0.025 * z_acc_cas)`, acotado `[0.65, 1.48]`.
+  * *Nota:* `Y` = Categoría Constructiva SII (`A=+1, M=0, B=-1`), `Z` = Densificación (`A=+1, M=0, B=-1`); `C` acotado a `1.15 * P90(H/X)`; no residenciales interpolados por IDW (`1/d²`, 3 vecinos `H`/`X`/`C` de la misma comuna).
 * **`score_seguridad`:** **Comuna:** `65%` `score_enusc` + `35%` `score_gravedad_cead` (`[12, 96]`). **Micro:** ancla comunal + modulación intra-comunal **`±15 pts`** según `z-score` de `log1p(2*RV + 1.5*Les + RF)` proyectado desde S.T.O.P. (muestreo 7 pts × ratio área, media `0` por comuna; hurtos solo ref.), acotado a `[5, 98]`. Cuadrante y Comisaría se muestran solo en la ficha/comparador/PDF (sin capa visual).
 * **`score_transporte` (micro):** `45%` `exp(-metro_dist_m/1800)` + `25%` `exp(-metro_comb_dist_m/2400)` + `10%` `(metro_1km + metro_comb_1km)/3` + `20%` `paraderos_500m/12`.
 * **`score_calidad_colegios` (micro):** Sobre colegios regulares K-12 evaluados en `2 km` (o los `3` más cercanos): `PAES_eq` (`70%` PAES + `30%` SNED calibrado si existen ambos) mapeado `[440, 860] -> [5, 100]`; `55%` top-3 calidad + `45%` promedio ponderado por `exp(-dist/1400)`, con decaimiento si el más cercano está `> 1,5 km`.
@@ -134,6 +138,10 @@ d:\Hogar\
 7. **Git local:** No hay `user.name`/`user.email` global; usar `git -c user.name="Hogar Dev" -c user.email="dev@local" commit ...` o configurar solo local si el usuario lo pide.
 8. **Carabineros S.T.O.P. (`stop.carabineros.cl/serviceCall4`):** es una app Laravel que exige iniciar sesión `requests.Session()`, hacer `GET /` para capturar cookie `XSRF-TOKEN` y enviarla decodificada (`urllib.parse.unquote`) en el header `X-XSRF-TOKEN` junto con `X-Requested-With: XMLHttpRequest` y `Referer`. `features[0]` es el resumen del bbox (no un hexágono).
 9. **No correr `npm run build` con `next dev` activo** sobre la misma carpeta `.next`; si pasa, detener `dev`, borrar `d:\Hogar\web\.next` y volver a levantar `dev`.
+10. **SII MapasUI (`www4.sii.cl/mapasui`):**
+    * `listComunas` exige `"data": null` (no `{}`), y el SII usa códigos comunales propios (ej. Providencia=`15103`, Las Condes=`15108`) y divide **Santiago** en 3 sub-comunas (`13101`, `13134`, `13135`).
+    * `getFeatureInfoCapasAH` entrega el **Reavalúo No Agrícola 2026** (`eac=17, eacano=2026, style="AH_MUESTRA_EAC_17_2026"`) sin autenticación ni captcha; `getDatosAh` en 2026 aún devuelve error interno, pero `getFeatureInfoCapasAH` sí funciona (con fallback a 2022 `AH_MUESTRA_EAC_14_2022`).
+    * Los códigos `XYZnnn` permiten filtrar zonas no residenciales (`S` rural/cerro, `I` industrial, `W` restricción, `E` equipamiento, `T` transporte, `V` áreas verdes) y usar solo `H`/`X` (y `C` acotado) + IDW para no sesgar los precios con valores de ladera/parque.
 
 ---
 
@@ -145,9 +153,9 @@ d:\Hogar\
    * Opcional: complementar jardines infantiles particulares fuera de SIGE/JUNJI/Integra (especialmente sector oriente) con `amenity=kindergarten` / `childcare` de OpenStreetMap (deduplicados contra los 1.340 oficiales).
 2. **Sectorización micro de seguridad (COMPLETADO — Carabineros S.T.O.P. 12m + Plan Cuadrante en ficha):**
    * Ya integrado con modulación intra-comunal `±15 pts` en torno al ancla ENUSC 2024 + CEAD 2025 y asignación de Cuadrante/Comisaría en la ficha, comparador y PDF (sin capa visual de cuadrantes en el mapa).
-3. **Mejores datos de precios:**
-   * Calibrar el `factor_micro_precio` actual usando capas públicas de **Áreas Homogéneas del SII** (avalúo fiscal relativo por micro-sector).
-   * Evaluar fuentes futuras para comercialización (CBR licenciado, alianzas con corredoras, crowdsourcing).
+3. **Mejores datos de precios (COMPLETADO — SII Reavalúo No Agrícola 2026 + auditoría base 2025–2026):**
+   * Ya integrado con factores diferenciados **Depto** `[0,75; 1,32]` y **Casa** `[0,65; 1,48]` sobre las 37 comunas y respaldo SII en ficha, comparador, PDF y PostGIS.
+   * Futuro (comercialización): evaluar fuentes licenciadas de transacciones efectivas (CBR), alianzas con corredoras o crowdsourcing verificado.
 
 ### B. Fase 4 — Conectar Supabase + PostGIS y dejar listo para nube
 1. El usuario conecta/crea su proyecto gratuito en **Supabase** (plugin ya instalado).

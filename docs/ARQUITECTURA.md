@@ -36,8 +36,8 @@ Cada dimensión produce un sub-puntaje normalizado entre `0` y `100` (donde `100
 Para evitar bloqueos técnicos, datos ruidosos y riesgos legales por términos de servicio de portales inmobiliarios, la v1 combina dos piezas:
 
 ### Pieza A — Valores Referenciales por Zona (Estimados)
-* Tabla base editable (`pipeline/data/reference_prices_santiago.json`) con valores referenciales de mercado por comuna: `venta_uf_m2_depto`, `venta_uf_m2_casa`, `arriendo_clp_m2_depto`, `arriendo_clp_m2_casa` y `uf_clp_referencia`.
-* **Ajuste micro-zonal:** Dentro de cada comuna se aplica un multiplicador acotado (`0.85` a `1.20`, normalizado a media `1.00` por comuna) derivado de la accesibilidad local a Metro, servicios y parques.
+* Tabla base editable (`pipeline/data/reference_prices_santiago.json`) con valores referenciales de mercado 2025–2026 por comuna: `venta_uf_m2_depto`, `venta_uf_m2_casa`, `arriendo_clp_m2_depto`, `arriendo_clp_m2_casa` y `uf_clp_referencia`.
+* **Ajuste micro-zonal SII Reavalúo 2026 (diferenciado):** Dentro de cada comuna se aplican multiplicadores distintos para **Depto** (`0.75` a `1.32`) y **Casa** (`0.65` a `1.48`), normalizados a media `1.00`, derivados del valor unitario de suelo (`VUT`), Categoría Constructiva (`Y`) y Densificación (`Z`) de las Áreas Homogéneas del SII (Reavalúo No Agrícola 2026), con filtro residencial `H`/`X`, acotamiento comercial `C` e interpolación IDW en polígonos no residenciales.
 * Toda cifra derivada de la Pieza A se etiqueta explícitamente en la interfaz y en los documentos PDF como **valor referencial estimado**.
 
 ### Pieza B — "Evaluar Mis Propiedades" (Fase 3)

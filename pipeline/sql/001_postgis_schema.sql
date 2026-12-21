@@ -57,6 +57,8 @@ create table if not exists public.comunas (
   farmacias_total integer default 0,
   parques_total integer default 0,
   hex_count integer default 0,
+  sii_vut_mediana_uf_m2 numeric(6, 1),
+  sii_ah_count integer default 0,
   updated_at timestamptz not null default now()
 );
 
@@ -127,8 +129,16 @@ create table if not exists public.hexagons (
   comisaria_nombre text,
   score_enusc numeric(5, 2),
   score_gravedad_cead numeric(5, 2),
-  -- Factor relativo de precio micro-zonal (media 1.00 dentro de cada comuna)
+  -- Factores relativos de precio micro-zonal SII Reavalúo 2026 (media 1.00 dentro de cada comuna)
   factor_micro_precio numeric(5, 3) not null default 1.000,
+  factor_micro_precio_depto numeric(5, 3) not null default 1.000,
+  factor_micro_precio_casa numeric(5, 3) not null default 1.000,
+  sii_ah_codigo text,
+  sii_vut_clp_m2 integer,
+  sii_vut_uf_m2 numeric(6, 1),
+  sii_cat_constructiva text,
+  sii_densidad text,
+  sii_ah_origen text,
   updated_at timestamptz not null default now()
 );
 

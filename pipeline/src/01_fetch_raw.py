@@ -8,11 +8,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import shutil
 import subprocess
 import sys
+import threading
 import time
+import unicodedata
 import urllib.parse
+import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -463,6 +468,325 @@ def fetch_plan_cuadrante(force: bool) -> bool:
     return download_file(url, dest, force=force, timeout=90)
 
 
+def _norm_sii_name(text: str) -> str:
+    nfkd = unicodedata.normalize("NFD", str(text or "").upper())
+    return "".join(c for c in nfkd if unicodedata.category(c) != "Mn").strip()
+
+
+def fetch_sii_ah_2026(force: bool) -> bool:
+    print("\n4e) Precios de suelo — SII Áreas Homogéneas Reavalúo No Agrícola 2026")
+    dest = RAW_DIR / "sii_ah_2026.json"
+    hex_path = ROOT / "pipeline" / "data" / "processed" / "hexagons_gran_santiago.geojson"
+    if not hex_path.exists():
+        print(f"  [ERR] No existe {hex_path} (ejecuta 02_build_datasets.py primero para generar la grilla)")
+        return False
+
+    hex_fc = json.loads(hex_path.read_text(encoding="utf-8"))
+    hex_items: list[tuple[str, int, str, float, float]] = []
+    for f in hex_fc.get("features", []):
+        p = f.get("properties") or {}
+        lat = float(p["lat"])
+        lon = float(p["lon"])
+        key = f"{round(lat, 5)},{round(lon, 5)}"
+        hex_items.append((key, int(p["cod_comuna"]), str(p["comuna"]), lat, lon))
+
+    total_hex = len(hex_items)
+    existing_entries: dict[str, dict] = {}
+    if (not force) and dest.exists() and dest.stat().st_size > 100:
+        try:
+            loaded = json.loads(dest.read_text(encoding="utf-8"))
+            existing_entries = loaded.get("hexes") or {}
+        except Exception:
+            existing_entries = {}
+
+    covered = sum(1 for k, *_ in hex_items if k in existing_entries)
+    if (not force) and total_hex > 0 and covered >= int(0.95 * total_hex):
+        hx_cnt = sum(
+            1
+            for k, *_ in hex_items
+            if any((s.get("codigo") or "")[:1] in ("H", "X") and (s.get("vut") or 0) > 0 for s in existing_entries.get(k, {}).get("samples", []))
+        )
+        print(f"  [CACHE] {dest.name} ({covered:,}/{total_hex:,} hexágonos, {hx_cnt:,} con H/X)")
+        return True
+
+    base_url = "https://www4.sii.cl"
+    referer = "https://www4.sii.cl/mapasui/internet/"
+    sii_headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) HogarSantiago/1.0",
+        "Accept": "application/json, text/plain, */*",
+        "Content-Type": "application/json;charset=UTF-8",
+        "Referer": referer,
+    }
+
+    def make_session() -> requests.Session:
+        sess = requests.Session()
+        sess.headers.update(sii_headers)
+        try:
+            sess.get(referer, timeout=20)
+        except Exception:
+            pass
+        return sess
+
+    def call_sii(sess: requests.Session, path: str, ns: str, data):
+        payload = {
+            "metaData": {
+                "namespace": ns,
+                "conversationId": str(uuid.uuid4()),
+                "transactionId": str(uuid.uuid4()),
+            },
+            "data": data,
+        }
+        r = sess.post(base_url + path, json=payload, timeout=25)
+        r.raise_for_status()
+        return r.json()
+
+    main_sess = make_session()
+    try:
+        coms_res = call_sii(
+            main_sess,
+            "/mapasui/services/data/mapasFacadeService/listComunas",
+            "cl.sii.sdi.lob.bbrr.mapas.data.api.interfaces.MapasFacadeService/listComunas",
+            None,
+        )
+        sii_coms = coms_res.get("data") or []
+    except Exception as exc:
+        print(f"  [ERR] SII listComunas falló: {exc}")
+        return False
+
+    sii_by_norm: dict[str, list[dict]] = {}
+    for c in sii_coms:
+        sii_by_norm.setdefault(_norm_sii_name(c.get("nombre", "")), []).append(c)
+
+    unique_comunas = sorted({(cod, nom) for _, cod, nom, _, _ in hex_items})
+    comuna_to_sii: dict[int, list[int]] = {}
+    missing_comunas: list[str] = []
+    for cod, nom in unique_comunas:
+        n = _norm_sii_name(nom)
+        if n == "SANTIAGO":
+            matches = [c for c in sii_coms if _norm_sii_name(c.get("nombre", "")).startswith("SANTIAGO")]
+        else:
+            matches = sii_by_norm.get(n, [])
+        if matches:
+            comuna_to_sii[cod] = [int(m["codigo"]) for m in matches]
+        else:
+            missing_comunas.append(nom)
+
+    if missing_comunas:
+        print(f"  [ERR] Comunas sin mapeo SII: {missing_comunas}")
+        return False
+    print(f"  [OK] Mapeadas {len(comuna_to_sii)}/37 comunas a códigos SII (Santiago -> {comuna_to_sii.get(13101)})")
+
+    all_sii_codes = sorted({sc for lst in comuna_to_sii.values() for sc in lst})
+    wms_layers: dict[int, str] = {}
+    for sc in all_sii_codes:
+        layer_name = None
+        for eac, ano in ((14, 2022), (17, 2026)):
+            try:
+                res = call_sii(
+                    main_sess,
+                    "/mapasui/services/data/mapasFacadeService/getServicioPredio",
+                    "cl.sii.sdi.lob.bbrr.mapas.data.api.interfaces.MapasFacadeService/getServicioPredio",
+                    {"comuna": str(sc), "eac": eac, "eacano": ano},
+                )
+                for srv in res.get("data") or []:
+                    if srv.get("aliasServicio") == "P" and srv.get("layer"):
+                        layer_name = str(srv["layer"])
+                        break
+                if layer_name:
+                    break
+            except Exception:
+                continue
+        if layer_name:
+            wms_layers[sc] = layer_name
+        else:
+            print(f"  [WARN] Sin capa WMS base para comuna SII {sc}")
+
+    todo = [item for item in hex_items if item[0] not in existing_entries]
+    print(f"  [INFO] Total hexágonos: {total_hex:,} | ya cacheados: {len(hex_items) - len(todo):,} | pendientes: {len(todo):,}")
+
+    tls = threading.local()
+
+    def get_thread_session() -> requests.Session:
+        sess = getattr(tls, "sess", None)
+        if sess is None:
+            sess = make_session()
+            tls.sess = sess
+        return sess
+
+    def parse_ah_response(res: dict, ano: int) -> dict | None:
+        capas = (res.get("data") or {}).get("datosCapas") or []
+        for cap in capas:
+            datos = {x.get("etiqueta"): x.get("valor") for x in (cap.get("datos") or [])}
+            cod_ah = (datos.get("Código Área Homogénea") or "").strip().upper()
+            val_s = datos.get("Valor m² de Terreno") or ""
+            rng = (datos.get("Rango Superficie Predial (en m²)") or "").strip()
+            digits = "".join(ch for ch in str(val_s) if ch.isdigit())
+            if cod_ah and digits:
+                vut = int(digits)
+                if vut > 0:
+                    return {"codigo": cod_ah, "vut": vut, "ano": ano, "rango_sup": rng}
+        return None
+
+    def query_point(sess: requests.Session, lat: float, lon: float, sii_codes: list[int]) -> dict | None:
+        base_layer = wms_layers.get(sii_codes[0])
+        if not base_layer:
+            return None
+        d = 0.0015
+        for eac, ano, style in (
+            (17, 2026, "AH_MUESTRA_EAC_17_2026"),
+            (14, 2022, "AH_MUESTRA_EAC_14_2022"),
+        ):
+            req = {
+                "clickInfo": {
+                    "x": 500,
+                    "y": 500,
+                    "southwestx": lat - d,
+                    "southwesty": lon - d,
+                    "northeastx": lat + d,
+                    "northeasty": lon + d,
+                    "layer": base_layer,
+                    "width": 1000,
+                    "height": 1000,
+                    "servicios": [
+                        {
+                            "comuna": int(sc),
+                            "layer": "sii:BR_CART_AH_MUESTRAS",
+                            "style": style,
+                            "eac": eac,
+                            "eacano": ano,
+                        }
+                        for sc in sii_codes
+                    ],
+                }
+            }
+            for attempt, wait in enumerate((0.5, 1.5, 3.0)):
+                try:
+                    res = call_sii(
+                        sess,
+                        "/mapasui/services/data/mapasFacadeService/getFeatureInfoCapasAH",
+                        "cl.sii.sdi.lob.bbrr.mapas.data.api.interfaces.MapasFacadeService/getFeatureInfoCapasAH",
+                        req,
+                    )
+                    parsed = parse_ah_response(res, ano)
+                    if parsed:
+                        return parsed
+                    # Server answered cleanly with no polygon for this year -> try fallback year
+                    break
+                except Exception:
+                    if attempt == 2:
+                        break
+                    time.sleep(wait)
+        return None
+
+    def fetch_one(item: tuple[str, int, str, float, float]) -> tuple[str, dict]:
+        key, cod_com, _nom_com, lat, lon = item
+        sii_codes = comuna_to_sii[cod_com]
+        sess = get_thread_session()
+        samples: list[dict] = []
+        center_hit = query_point(sess, lat, lon, sii_codes)
+        if center_hit:
+            samples.append(center_hit)
+        # Smart residential sampling: if center missed or landed outside H/X, sample 6-point ring at 220 m
+        if (not center_hit) or (center_hit["codigo"][:1] not in ("H", "X")):
+            cos_lat = math.cos(math.radians(lat))
+            for k in range(6):
+                ang = math.radians(60 * k)
+                rlat = lat + (220.0 / 111320.0) * math.sin(ang)
+                rlon = lon + (220.0 / (111320.0 * cos_lat)) * math.cos(ang)
+                hit = query_point(sess, rlat, rlon, sii_codes)
+                if hit:
+                    samples.append(hit)
+        return key, {"cod_comuna": cod_com, "lat": round(lat, 5), "lon": round(lon, 5), "samples": samples}
+
+    def save_checkpoint(entries: dict[str, dict]) -> None:
+        payload = {
+            "meta": {
+                "fuente": "SII MapasUI — getFeatureInfoCapasAH (Reavalúo No Agrícola 2026 con fallback 2022)",
+                "updated_at": datetime.now().isoformat(timespec="seconds"),
+                "total_cached": len(entries),
+            },
+            "hexes": entries,
+        }
+        tmp = dest.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        tmp.replace(dest)
+
+    results = dict(existing_entries)
+    t0 = time.time()
+    done_cnt = 0
+    if todo:
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            futs = [ex.submit(fetch_one, item) for item in todo]
+            for fut in as_completed(futs):
+                key, entry = fut.result()
+                results[key] = entry
+                done_cnt += 1
+                if done_cnt % 150 == 0 or done_cnt == len(todo):
+                    save_checkpoint(results)
+                    elapsed = time.time() - t0
+                    rate = done_cnt / max(elapsed, 0.1)
+                    print(f"  [PROG] {done_cnt:,}/{len(todo):,} ({100.0 * done_cnt / len(todo):.1f}%) — {rate:.1f} hex/s ({elapsed:.0f}s)")
+    else:
+        save_checkpoint(results)
+
+    # Summary statistics over current hex grid
+    n_hx = 0
+    n_c_only = 0
+    n_none = 0
+    n_2026 = 0
+    n_2022 = 0
+    for key, *_ in hex_items:
+        samples = (results.get(key) or {}).get("samples") or []
+        has_hx = any((s.get("codigo") or "")[:1] in ("H", "X") and (s.get("vut") or 0) > 0 for s in samples)
+        has_c = any((s.get("codigo") or "")[:1] == "C" and (s.get("vut") or 0) > 0 for s in samples)
+        if has_hx:
+            n_hx += 1
+        elif has_c:
+            n_c_only += 1
+        else:
+            n_none += 1
+        if any(s.get("ano") == 2026 for s in samples):
+            n_2026 += 1
+        elif any(s.get("ano") == 2022 for s in samples):
+            n_2022 += 1
+
+    # Check coverage on consolidated urban hexagons (and ensure every comuna has >= 10 H/X/C hexes)
+    urb_total = 0
+    urb_ok = 0
+    com_ok: dict[int, int] = {}
+    for f in hex_fc.get("features", []):
+        p = f.get("properties") or {}
+        lat = float(p["lat"])
+        lon = float(p["lon"])
+        key = f"{round(lat, 5)},{round(lon, 5)}"
+        cod_c = int(p["cod_comuna"])
+        com_ok.setdefault(cod_c, 0)
+        samples = (results.get(key) or {}).get("samples") or []
+        ok = any((s.get("codigo") or "")[:1] in ("H", "X", "C") and (s.get("vut") or 0) > 0 for s in samples)
+        if ok:
+            com_ok[cod_c] += 1
+        is_urb = (
+            int(p.get("paraderos_500m") or 0) >= 3
+            or int(p.get("colegios_1km") or 0) >= 1
+            or int(p.get("supermercados_1km") or 0) >= 1
+        )
+        if is_urb:
+            urb_total += 1
+            if ok:
+                urb_ok += 1
+
+    min_com_ok = min(com_ok.values()) if com_ok else 0
+    print(
+        f"  [OK] SII AH 2026 listo ({total_hex:,} hex): "
+        f"H/X directo={n_hx:,} ({100*n_hx/max(total_hex,1):.1f}%), "
+        f"solo C={n_c_only:,} ({100*n_c_only/max(total_hex,1):.1f}%), "
+        f"sin H/X/C (IDW)={n_none:,} ({100*n_none/max(total_hex,1):.1f}%) | "
+        f"trama urbana consolidada={urb_ok:,}/{urb_total:,} ({100*urb_ok/max(urb_total,1):.1f}%), "
+        f"mín./comuna={min_com_ok} | 2026={n_2026:,}, fallback 2022={n_2022:,}"
+    )
+    return (urb_ok >= int(0.75 * max(urb_total, 1))) and (min_com_ok >= 10)
+
+
 def fetch_overpass_query(filename: str, query: str, force: bool = False) -> bool:
     dest = RAW_DIR / filename
     if is_cached(dest, force):
@@ -533,6 +857,7 @@ def main() -> int:
     status["enusc"] = fetch_enusc_sae(args.force)
     status["stop_carabineros"] = fetch_stop_carabineros(args.force)
     status["plan_cuadrante"] = fetch_plan_cuadrante(args.force)
+    status["sii_ah_2026"] = fetch_sii_ah_2026(args.force)
 
     overpass_res = fetch_all_overpass(need_schools_fallback=(not status["mineduc"]), force=args.force)
     status["overpass"] = overpass_res
@@ -552,6 +877,7 @@ def main() -> int:
         and status["enusc"]
         and status["stop_carabineros"]
         and status["plan_cuadrante"]
+        and status["sii_ah_2026"]
         and status["parvularia"]
         and status["paes"]
         and status["sned"]

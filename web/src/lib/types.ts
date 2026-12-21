@@ -77,6 +77,8 @@ export interface ComunaProps {
   venta_uf_m2_casa: number;
   arriendo_clp_m2_depto: number;
   arriendo_clp_m2_casa: number;
+  sii_vut_mediana_uf_m2?: number;
+  sii_ah_count?: number;
   es_precio_referencial: boolean;
 }
 
@@ -143,6 +145,14 @@ export interface HexagonProps {
   lesiones_graves_tasa_100k: number;
   dmcs_tasa_100k: number;
   factor_micro_precio: number;
+  factor_micro_precio_depto: number;
+  factor_micro_precio_casa: number;
+  sii_ah_codigo: string;
+  sii_vut_clp_m2: number;
+  sii_vut_uf_m2: number;
+  sii_cat_constructiva: "Alta" | "Media" | "Baja";
+  sii_densidad: "Alta" | "Media" | "Baja";
+  sii_ah_origen: "directo" | "comercial_acotado" | "interpolado";
   venta_uf_m2_depto: number;
   venta_uf_m2_casa: number;
   arriendo_clp_m2_depto: number;
@@ -249,12 +259,17 @@ export interface DatasetMetadata {
     parques: number;
     paraderos_bus_indexados: number;
     cuadrantes_rm: number;
+    sii_ah_unicas?: number;
+    sii_hex_directos?: number;
+    sii_hex_comerciales?: number;
+    sii_hex_interpolados?: number;
   };
   cead_periodo: string;
   enusc_periodo: string;
   stop_periodo: string;
   paes_periodo: string;
   sned_periodo: string;
+  sii_periodo?: string;
   calidad_escolar_calibracion?: {
     n_calibracion: number;
     r: number;

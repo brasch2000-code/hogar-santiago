@@ -563,6 +563,7 @@ export function HogarExplorer() {
           stopPeriodo={datasets.metadata.stop_periodo}
           paesPeriodo={datasets.metadata.paes_periodo}
           snedPeriodo={datasets.metadata.sned_periodo}
+          siiPeriodo={datasets.metadata.sii_periodo ?? "Reavalúo No Agrícola 2026"}
           inCompare={compareKeys.has(selectedCompareKey)}
           compareFull={compareFull}
           onToggleCompare={handleToggleCompareSelected}

@@ -1031,6 +1031,66 @@ def load_plan_cuadrante():
     return match_cuadrante, len(entries)
 
 
+def load_sii_ah_2026() -> tuple[dict[tuple[float, float], dict], cKDTree | None, list[dict]]:
+    path = RAW_DIR / "sii_ah_2026.json"
+    if not path.exists():
+        raise FileNotFoundError(
+            f"No se encontró {path}. Ejecuta primero: python pipeline/src/01_fetch_raw.py"
+        )
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    hexes = raw.get("hexes") or {}
+    by_key: dict[tuple[float, float], dict] = {}
+    items: list[dict] = []
+    pts_xy: list[tuple[float, float]] = []
+    for k, entry in hexes.items():
+        lat = round(float(entry["lat"]), 5)
+        lon = round(float(entry["lon"]), 5)
+        rec = {
+            "cod_comuna": int(entry["cod_comuna"]),
+            "lat": lat,
+            "lon": lon,
+            "samples": entry.get("samples") or [],
+        }
+        by_key[(lat, lon)] = rec
+        items.append(rec)
+        x, y = to_xy(lat, lon)
+        pts_xy.append((float(x), float(y)))
+    tree = cKDTree(np.array(pts_xy, dtype=float)) if pts_xy else None
+    print(f"SII Áreas Homogéneas 2026 cargado: {len(items):,} hexágonos cacheados")
+    return by_key, tree, items
+
+
+_SII_YZ_MAP = {"A": 1.0, "M": 0.0, "B": -1.0}
+_SII_YZ_LABEL = {"A": "Alta", "M": "Media", "B": "Baja"}
+
+
+def _decode_ah_yz(code: str) -> tuple[float, float]:
+    c = (code or "").strip().upper()
+    y_ch = c[1] if len(c) >= 2 else ""
+    z_ch = c[2] if len(c) >= 3 else ""
+    return _SII_YZ_MAP.get(y_ch, 0.0), _SII_YZ_MAP.get(z_ch, 0.0)
+
+
+def _label_yz(val: float) -> str:
+    if val >= 0.35:
+        return "Alta"
+    if val <= -0.35:
+        return "Baja"
+    return "Media"
+
+
+def _pick_dominant_sample(samples: list[dict], target_vut: float) -> dict:
+    counts: dict[str, int] = {}
+    for s in samples:
+        code = str(s.get("codigo") or "").upper()
+        counts[code] = counts.get(code, 0) + 1
+    max_cnt = max(counts.values())
+    top_codes = {c for c, cnt in counts.items() if cnt == max_cnt}
+    cands = [s for s in samples if str(s.get("codigo") or "").upper() in top_codes]
+    cands.sort(key=lambda s: abs(math.log(max(float(s["vut"]), 1.0) / max(target_vut, 1.0))))
+    return cands[0]
+
+
 def main() -> None:
     comunas_features = load_comunas()
     match_comuna, comuna_entries = build_comuna_matcher(comunas_features)
@@ -1038,10 +1098,12 @@ def main() -> None:
 
     prices_raw = json.loads(PRICES_PATH.read_text(encoding="utf-8"))
     prices_map = {int(c["cod_comuna"]): c for c in prices_raw["comunas"]}
+    uf_clp_ref = float(prices_raw["metadata"].get("uf_clp_referencia", 39500))
 
     cead_map, cead_period, enusc_period = load_cead_security()
     stop_layers, stop_area, stop_periodo = load_stop_layers()
     match_cuadrante, n_cuadrantes_rm = load_plan_cuadrante()
+    sii_by_key, sii_tree, sii_items = load_sii_ah_2026()
 
     metro = load_metro(match_comuna)
     metro_comb = [m for m in metro if m["es_combinacion"]]
@@ -1317,18 +1379,7 @@ def main() -> None:
             "micro_access": micro_access,
         })
 
-    # Normalize micro-zone price multiplier per comuna to [0.85, 1.20] with mean 1.00
     df_hex = pd.DataFrame(hex_records)
-    df_hex["factor_micro_precio"] = 1.0
-    for cod, grp in df_hex.groupby("cod_comuna"):
-        vals = grp["micro_access"].to_numpy(dtype=float)
-        if len(vals) > 1 and np.std(vals) > 1e-6:
-            z = (vals - np.mean(vals)) / np.std(vals)
-            raw_mult = np.clip(1.0 + 0.08 * z, 0.85, 1.20)
-            norm_mult = np.clip(raw_mult / np.mean(raw_mult), 0.85, 1.20)
-        else:
-            norm_mult = np.ones_like(vals)
-        df_hex.loc[grp.index, "factor_micro_precio"] = np.round(norm_mult, 3)
 
     # Intra-comunal micro-security modulation (±15 pts around ENUSC+CEAD comuna anchor)
     df_hex["log_riesgo_stop"] = np.log1p(np.maximum(df_hex["riesgo_stop"].to_numpy(dtype=float), 0.0))
@@ -1360,11 +1411,217 @@ def main() -> None:
 
     df_hex["stop_nivel_relativo"] = df_hex["delta_seguridad_stop"].apply(stop_nivel_label)
 
+    # SII Áreas Homogéneas 2026: resolve sample per hexagon (H/X directo -> C acotado -> IDW interpolado)
+    sii_codes_raw: list[str] = []
+    sii_vuts_raw: list[float] = []
+    sii_y_raw: list[float] = []
+    sii_z_raw: list[float] = []
+    sii_origens: list[str] = []
+    for row_lat, row_lon, row_cx, row_cy in zip(
+        df_hex["lat"].to_numpy(dtype=float),
+        df_hex["lon"].to_numpy(dtype=float),
+        df_hex["cx"].to_numpy(dtype=float),
+        df_hex["cy"].to_numpy(dtype=float),
+    ):
+        rec = sii_by_key.get((round(float(row_lat), 5), round(float(row_lon), 5)))
+        if rec is None and sii_tree is not None:
+            dist_s, idx_s = sii_tree.query([float(row_cx), float(row_cy)], k=1)
+            if float(dist_s) <= 500.0:
+                rec = sii_items[int(idx_s)]
+        samples = (rec or {}).get("samples") or []
+        hx_samples = [
+            s for s in samples
+            if str(s.get("codigo") or "")[:1].upper() in ("H", "X") and float(s.get("vut") or 0) > 0
+        ]
+        c_samples = [
+            s for s in samples
+            if str(s.get("codigo") or "")[:1].upper() == "C" and float(s.get("vut") or 0) > 0
+        ]
+        if hx_samples:
+            gmean_v = math.exp(float(np.mean([math.log(float(s["vut"])) for s in hx_samples])))
+            dom = _pick_dominant_sample(hx_samples, gmean_v)
+            dom_code = str(dom["codigo"]).upper()
+            y_v, z_v = _decode_ah_yz(dom_code)
+            sii_codes_raw.append(dom_code)
+            sii_vuts_raw.append(gmean_v)
+            sii_y_raw.append(y_v)
+            sii_z_raw.append(z_v)
+            sii_origens.append("directo")
+        elif c_samples:
+            gmean_v = math.exp(float(np.mean([math.log(float(s["vut"])) for s in c_samples])))
+            dom = _pick_dominant_sample(c_samples, gmean_v)
+            dom_code = str(dom["codigo"]).upper()
+            y_v, z_v = _decode_ah_yz(dom_code)
+            sii_codes_raw.append(dom_code)
+            sii_vuts_raw.append(gmean_v)
+            sii_y_raw.append(y_v)
+            sii_z_raw.append(z_v)
+            sii_origens.append("comercial_acotado")
+        else:
+            sii_codes_raw.append("")
+            sii_vuts_raw.append(np.nan)
+            sii_y_raw.append(np.nan)
+            sii_z_raw.append(np.nan)
+            sii_origens.append("interpolado")
+
+    df_hex["sii_ah_codigo"] = sii_codes_raw
+    df_hex["sii_vut_eff"] = sii_vuts_raw
+    df_hex["sii_y_val"] = sii_y_raw
+    df_hex["sii_z_val"] = sii_z_raw
+    df_hex["sii_ah_origen"] = sii_origens
+
+    # Cap pure commercial (C) VUTs relative to each comuna's residential P90 (H/X)
+    valid_global_vuts = df_hex.loc[df_hex["sii_ah_origen"] == "directo", "sii_vut_eff"].dropna().to_numpy(dtype=float)
+    global_median_vut = float(np.median(valid_global_vuts)) if len(valid_global_vuts) else 350000.0
+    for cod, grp in df_hex.groupby("cod_comuna"):
+        hx_v = grp.loc[grp["sii_ah_origen"] == "directo", "sii_vut_eff"].dropna().to_numpy(dtype=float)
+        c_idx = grp.index[grp["sii_ah_origen"] == "comercial_acotado"]
+        if len(c_idx) > 0 and len(hx_v) >= 2:
+            cap_val = 1.15 * float(np.percentile(hx_v, 90))
+            df_hex.loc[c_idx, "sii_vut_eff"] = np.minimum(
+                df_hex.loc[c_idx, "sii_vut_eff"].to_numpy(dtype=float),
+                cap_val,
+            )
+
+    # IDW (1/d^2) interpolation using 3 nearest H/X or C hexes in the same comuna
+    for cod, grp in df_hex.groupby("cod_comuna"):
+        miss_idx = grp.index[grp["sii_ah_origen"] == "interpolado"]
+        if len(miss_idx) == 0:
+            continue
+        ref_df = grp[grp["sii_ah_origen"].isin(["directo", "comercial_acotado"]) & grp["sii_vut_eff"].notna()]
+        if len(ref_df) == 0:
+            df_hex.loc[miss_idx, "sii_vut_eff"] = global_median_vut
+            df_hex.loc[miss_idx, "sii_y_val"] = 0.0
+            df_hex.loc[miss_idx, "sii_z_val"] = 0.0
+            df_hex.loc[miss_idx, "sii_ah_codigo"] = "SIN_AH"
+            continue
+
+        ref_xy = ref_df[["cx", "cy"]].to_numpy(dtype=float)
+        ref_v = ref_df["sii_vut_eff"].to_numpy(dtype=float)
+        ref_y = ref_df["sii_y_val"].to_numpy(dtype=float)
+        ref_z = ref_df["sii_z_val"].to_numpy(dtype=float)
+        ref_codes = ref_df["sii_ah_codigo"].to_numpy(dtype=object)
+        ref_hx_only = ref_df[ref_df["sii_ah_origen"] == "directo"]
+        hx_tree = cKDTree(ref_hx_only[["cx", "cy"]].to_numpy(dtype=float)) if len(ref_hx_only) > 0 else None
+        hx_codes = ref_hx_only["sii_ah_codigo"].to_numpy(dtype=object) if len(ref_hx_only) > 0 else None
+
+        k_use = min(3, len(ref_df))
+        r_tree = cKDTree(ref_xy)
+        q_xy = df_hex.loc[miss_idx, ["cx", "cy"]].to_numpy(dtype=float)
+        dists_all, idxs_all = r_tree.query(q_xy, k=k_use)
+        if k_use == 1:
+            dists_all = dists_all[:, None]
+            idxs_all = idxs_all[:, None]
+
+        for pos, row_idx in enumerate(miss_idx):
+            ds = np.maximum(dists_all[pos].astype(float), 1.0)
+            ix = idxs_all[pos].astype(int)
+            ws = 1.0 / (ds ** 2)
+            ws /= np.sum(ws)
+            v_interp = math.exp(float(np.sum(ws * np.log(np.maximum(ref_v[ix], 1.0)))))
+            y_interp = float(np.sum(ws * ref_y[ix]))
+            z_interp = float(np.sum(ws * ref_z[ix]))
+            if hx_tree is not None and hx_codes is not None:
+                _, nearest_hx = hx_tree.query(q_xy[pos], k=1)
+                ah_cod = str(hx_codes[int(nearest_hx)])
+            else:
+                ah_cod = str(ref_codes[int(ix[0])])
+            df_hex.loc[row_idx, "sii_vut_eff"] = v_interp
+            df_hex.loc[row_idx, "sii_y_val"] = y_interp
+            df_hex.loc[row_idx, "sii_z_val"] = z_interp
+            df_hex.loc[row_idx, "sii_ah_codigo"] = ah_cod
+
+    df_hex["sii_vut_clp_m2"] = np.round(df_hex["sii_vut_eff"].to_numpy(dtype=float)).astype(int)
+    df_hex["sii_vut_uf_m2"] = np.round(df_hex["sii_vut_eff"].to_numpy(dtype=float) / uf_clp_ref, 1)
+    df_hex["sii_cat_constructiva"] = [_label_yz(float(v)) for v in df_hex["sii_y_val"].to_numpy(dtype=float)]
+    df_hex["sii_densidad"] = [_label_yz(float(v)) for v in df_hex["sii_z_val"].to_numpy(dtype=float)]
+
+    # Dual differentiated micro-price factors per comuna (Depto vs Casa)
+    # Uses log-VUT elasticity + Constructive Category (Y) + Density (Z) + gentle urban tie-breaker
+    df_hex["acc_dep"] = (
+        0.55 * df_hex["score_transporte"]
+        + 0.35 * df_hex["score_servicios"]
+        + 0.10 * df_hex["score_salud"]
+    )
+    df_hex["acc_cas"] = (
+        0.45 * df_hex["score_servicios"]
+        + 0.35 * df_hex["score_seguridad"]
+        + 0.20 * df_hex["score_calidad_colegios"]
+    )
+
+    def _recenter_clipped(vals: np.ndarray, lo: float, hi: float) -> np.ndarray:
+        out = np.clip(vals, lo, hi)
+        for _ in range(3):
+            m = float(np.mean(out))
+            if abs(m - 1.0) <= 0.004 or m <= 1e-6:
+                break
+            out = np.clip(out / m, lo, hi)
+        return out
+
+    df_hex["factor_micro_precio_depto"] = 1.0
+    df_hex["factor_micro_precio_casa"] = 1.0
+    df_hex["factor_micro_precio"] = 1.0
+    for cod, grp in df_hex.groupby("cod_comuna"):
+        v_arr = np.maximum(grp["sii_vut_eff"].to_numpy(dtype=float), 1.0)
+        y_arr = grp["sii_y_val"].to_numpy(dtype=float)
+        z_arr = grp["sii_z_val"].to_numpy(dtype=float)
+        ad_arr = grp["acc_dep"].to_numpy(dtype=float)
+        ac_arr = grp["acc_cas"].to_numpy(dtype=float)
+
+        if len(v_arr) > 1:
+            if len(v_arr) >= 10:
+                p5, p95 = float(np.percentile(v_arr, 5)), float(np.percentile(v_arr, 95))
+                v_win = np.clip(v_arr, p5, p95)
+            else:
+                v_win = v_arr.copy()
+            g_c = math.exp(float(np.mean(np.log(v_win))))
+            v_win = np.clip(v_win, 0.22 * g_c, 4.5 * g_c)
+            g_c = math.exp(float(np.mean(np.log(v_win))))
+            l_i = np.log(v_win / g_c)
+
+            y_tilde = y_arr - float(np.mean(y_arr))
+            z_tilde = z_arr - float(np.mean(z_arr))
+
+            ad_std = float(np.std(ad_arr))
+            a_dep = np.clip((ad_arr - float(np.mean(ad_arr))) / ad_std, -2.0, 2.0) if ad_std > 1e-6 else np.zeros_like(ad_arr)
+            ac_std = float(np.std(ac_arr))
+            a_cas = np.clip((ac_arr - float(np.mean(ac_arr))) / ac_std, -2.0, 2.0) if ac_std > 1e-6 else np.zeros_like(ac_arr)
+
+            raw_dep = np.exp(0.28 * l_i + 0.08 * y_tilde + 0.025 * a_dep)
+            raw_cas = np.exp(0.42 * l_i + 0.22 * y_tilde - 0.12 * z_tilde + 0.025 * a_cas)
+            f_dep = _recenter_clipped(raw_dep, 0.75, 1.32)
+            f_cas = _recenter_clipped(raw_cas, 0.65, 1.48)
+        else:
+            f_dep = np.ones_like(v_arr)
+            f_cas = np.ones_like(v_arr)
+
+        f_dep_r = np.round(f_dep, 3)
+        f_cas_r = np.round(f_cas, 3)
+        df_hex.loc[grp.index, "factor_micro_precio_depto"] = f_dep_r
+        df_hex.loc[grp.index, "factor_micro_precio_casa"] = f_cas_r
+        df_hex.loc[grp.index, "factor_micro_precio"] = np.round(0.5 * (f_dep_r + f_cas_r), 3)
+
+    sii_counts = df_hex["sii_ah_origen"].value_counts().to_dict()
+    sii_ah_unicas = int(df_hex["sii_ah_codigo"].nunique())
+    print(
+        f"SII 2026 calibración dual: {sii_ah_unicas} AH únicas | "
+        f"directo={sii_counts.get('directo', 0)}, "
+        f"comercial_acotado={sii_counts.get('comercial_acotado', 0)}, "
+        f"interpolado={sii_counts.get('interpolado', 0)}"
+    )
+    print(
+        f"  factor_depto: [{df_hex['factor_micro_precio_depto'].min():.3f}, {df_hex['factor_micro_precio_depto'].max():.3f}] "
+        f"(std={df_hex['factor_micro_precio_depto'].std():.3f}) | "
+        f"factor_casa: [{df_hex['factor_micro_precio_casa'].min():.3f}, {df_hex['factor_micro_precio_casa'].max():.3f}] "
+        f"(std={df_hex['factor_micro_precio_casa'].std():.3f})"
+    )
+
     hex_features = []
     for row in df_hex.to_dict(orient="records"):
         cod = row["cod_comuna"]
         p_base = prices_map[cod]
-        mult = row["factor_micro_precio"]
+        f_dep = float(row["factor_micro_precio_depto"])
+        f_cas = float(row["factor_micro_precio_casa"])
         props = {
             "hex_id": row["hex_id"],
             "cod_comuna": cod,
@@ -1428,10 +1685,18 @@ def main() -> None:
             "lesiones_graves_tasa_100k": row["lesiones_graves_tasa_100k"],
             "dmcs_tasa_100k": row["dmcs_tasa_100k"],
             "factor_micro_precio": row["factor_micro_precio"],
-            "venta_uf_m2_depto": round(p_base["venta_uf_m2_depto"] * mult, 1),
-            "venta_uf_m2_casa": round(p_base["venta_uf_m2_casa"] * mult, 1),
-            "arriendo_clp_m2_depto": int(round((p_base["arriendo_clp_m2_depto"] * mult) / 100.0) * 100),
-            "arriendo_clp_m2_casa": int(round((p_base["arriendo_clp_m2_casa"] * mult) / 100.0) * 100),
+            "factor_micro_precio_depto": row["factor_micro_precio_depto"],
+            "factor_micro_precio_casa": row["factor_micro_precio_casa"],
+            "sii_ah_codigo": row["sii_ah_codigo"],
+            "sii_vut_clp_m2": int(row["sii_vut_clp_m2"]),
+            "sii_vut_uf_m2": float(row["sii_vut_uf_m2"]),
+            "sii_cat_constructiva": row["sii_cat_constructiva"],
+            "sii_densidad": row["sii_densidad"],
+            "sii_ah_origen": row["sii_ah_origen"],
+            "venta_uf_m2_depto": round(p_base["venta_uf_m2_depto"] * f_dep, 1),
+            "venta_uf_m2_casa": round(p_base["venta_uf_m2_casa"] * f_cas, 1),
+            "arriendo_clp_m2_depto": int(round((p_base["arriendo_clp_m2_depto"] * f_dep) / 100.0) * 100),
+            "arriendo_clp_m2_casa": int(round((p_base["arriendo_clp_m2_casa"] * f_cas) / 100.0) * 100),
         }
         hex_features.append({
             "type": "Feature",
@@ -1530,6 +1795,8 @@ def main() -> None:
             "venta_uf_m2_casa": p_base["venta_uf_m2_casa"],
             "arriendo_clp_m2_depto": p_base["arriendo_clp_m2_depto"],
             "arriendo_clp_m2_casa": p_base["arriendo_clp_m2_casa"],
+            "sii_vut_mediana_uf_m2": round(float(grp["sii_vut_uf_m2"].median()), 1),
+            "sii_ah_count": int(grp["sii_ah_codigo"].nunique()),
             "es_precio_referencial": True,
         }
         out_comunas.append({
@@ -1585,6 +1852,10 @@ def main() -> None:
             "parques": len(parques),
             "paraderos_bus_indexados": int(len(bus_xy)),
             "cuadrantes_rm": n_cuadrantes_rm,
+            "sii_ah_unicas": sii_ah_unicas,
+            "sii_hex_directos": int(sii_counts.get("directo", 0)),
+            "sii_hex_comerciales": int(sii_counts.get("comercial_acotado", 0)),
+            "sii_hex_interpolados": int(sii_counts.get("interpolado", 0)),
         },
         "file_sizes_bytes": sizes,
         "cead_periodo": cead_period,
@@ -1592,6 +1863,7 @@ def main() -> None:
         "stop_periodo": stop_periodo,
         "paes_periodo": "2026",
         "sned_periodo": "2026-2027",
+        "sii_periodo": "Reavalúo No Agrícola 2026",
         "calidad_escolar_calibracion": {
             "n_calibracion": calidad_calib["n_calibracion"],
             "r": calidad_calib["r"],
@@ -1611,6 +1883,7 @@ def main() -> None:
             "calidad_escolar": "MINEDUC Datos Abiertos — PAES 2026 (Inscritos y Puntajes) + SNED 2026-2027 (EFECTIVR basado en SIMCE y Excelencia Académica)",
             "parvularia": "Geoportal IDE Chile (MINEDUC / JUNJI / Fundación Integra) + Resumen Educación Parvularia 2025",
             "transporte_y_servicios": "OpenStreetMap (Overpass API) — Metro (con 17 combinaciones), paraderos bus, supermercados, farmacias y parques",
+            "precios_suelo_sii": "Servicio de Impuestos Internos (SII) — MapasUI Áreas Homogéneas Reavalúo No Agrícola 2026 (VUT suelo, categoría constructiva y densificación)",
         },
         "formulas_scores": {
             "score_seguridad": "Comuna: 65% score_enusc + 35% score_gravedad_cead ([12, 96]). Micro: ancla comunal + modulación intra-comunal STOP 12m acotada ±15 pts (z-score de log1p(2*RV + 1.5*Les + RF), media 0 por comuna; hurtos solo referencia), rango [5, 98]",
@@ -1619,7 +1892,8 @@ def main() -> None:
             "score_educacion": "80% score_colegios (80% score_calidad_colegios + 20% score_acceso_colegios en 2 km) + 20% score_parvularia (40% dist jardín + 35% jardines 1 km + 25% salas cuna 1 km)",
             "score_salud": "45% exp(-salud_dist_m/1400) + 25% (1-exp(-salud_1500m/4.5)) + 30% (1-exp(-urgencia_2km/2))",
             "score_servicios": "40% (1-exp(-super_1km/2)) + 25% (1-exp(-farma_1km/4)) + 35% (1-exp(-parques_1km/3.5))",
-            "factor_micro_precio": "Proxy de accesibilidad local normalizado a media 1.00 por comuna, acotado [0.85, 1.20]",
+            "factor_micro_precio_depto": "SII Reavalúo 2026 (H/X directo, C acotado a 1.15*P90 H/X, IDW 3 vecinos en no residenciales); exp(0.28*ln(VUT/gmean) + 0.08*Y_tilde + 0.025*z_acc_dep), acotado [0.75, 1.32], media 1.00 por comuna",
+            "factor_micro_precio_casa": "SII Reavalúo 2026; exp(0.42*ln(VUT/gmean) + 0.22*Y_tilde - 0.12*Z_tilde + 0.025*z_acc_cas), acotado [0.65, 1.48], media 1.00 por comuna",
         },
     }
     (OUT_DIR / "metadata.json").write_text(json.dumps(metadata, indent=2, ensure_ascii=False), encoding="utf-8")

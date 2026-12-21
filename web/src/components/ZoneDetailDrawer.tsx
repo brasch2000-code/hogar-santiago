@@ -42,6 +42,7 @@ interface ZoneDetailDrawerProps {
   stopPeriodo: string;
   paesPeriodo: string;
   snedPeriodo: string;
+  siiPeriodo?: string;
   inCompare: boolean;
   compareFull: boolean;
   onToggleCompare: () => void;
@@ -59,6 +60,7 @@ export function ZoneDetailDrawer({
   stopPeriodo,
   paesPeriodo,
   snedPeriodo,
+  siiPeriodo = "Reavalúo No Agrícola 2026",
   inCompare,
   compareFull,
   onToggleCompare,
@@ -215,12 +217,100 @@ export function ZoneDetailDrawer({
                 {activeTip === "depto" ? "Depto" : "Casa"} · {activeM2} m²
               </span>
               <span>Unitario: {unitLabel}</span>
-              {selected.kind === "micro" && (
-                <span>
-                  Ajuste micro: <strong>×{selected.props.factor_micro_precio.toFixed(2)}</strong>
-                </span>
-              )}
+              {selected.kind === "micro" && hexProps && (() => {
+                const activeFactor =
+                  activeTip === "depto"
+                    ? hexProps.factor_micro_precio_depto
+                    : hexProps.factor_micro_precio_casa;
+                const pct = Math.round((activeFactor - 1) * 100);
+                const pctLabel = `${pct >= 0 ? "+" : ""}${pct}% vs. comuna`;
+                return (
+                  <span>
+                    Ajuste {activeTip}:{" "}
+                    <strong>×{activeFactor.toFixed(2).replace(".", ",")}</strong> ({pctLabel})
+                  </span>
+                );
+              })()}
             </div>
+
+            {isMicro && hexProps && (
+              <div className="mt-2 rounded-lg border border-slate-200 bg-white p-2.5 text-[10.5px] text-slate-700">
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="font-bold text-slate-800">
+                    Calibración SII — {siiPeriodo}
+                  </span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[9.5px] font-semibold ${
+                      hexProps.sii_ah_origen === "directo"
+                        ? "bg-emerald-100 text-emerald-800"
+                        : hexProps.sii_ah_origen === "comercial_acotado"
+                        ? "bg-amber-100 text-amber-800"
+                        : "bg-slate-200 text-slate-700"
+                    }`}
+                  >
+                    {hexProps.sii_ah_origen === "directo"
+                      ? `AH ${hexProps.sii_ah_codigo}`
+                      : hexProps.sii_ah_origen === "comercial_acotado"
+                      ? `AH ${hexProps.sii_ah_codigo} (comercial acotado)`
+                      : `Entorno cercano (${hexProps.sii_ah_codigo})`}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5 text-center">
+                  <div className="rounded bg-slate-50 px-1.5 py-1 ring-1 ring-slate-200/70">
+                    <div className="font-mono text-[11px] font-bold text-slate-900">
+                      {hexProps.sii_vut_uf_m2.toLocaleString("es-CL", {
+                        minimumFractionDigits: 1,
+                        maximumFractionDigits: 1,
+                      })}{" "}
+                      UF/m²
+                    </div>
+                    <div className="text-[9px] text-slate-500">
+                      {formatCLP(hexProps.sii_vut_clp_m2)}/m²
+                    </div>
+                  </div>
+                  <div className="rounded bg-slate-50 px-1.5 py-1 ring-1 ring-slate-200/70">
+                    <div className="text-[11px] font-bold text-slate-900">
+                      {hexProps.sii_cat_constructiva}
+                    </div>
+                    <div className="text-[9px] text-slate-500">Cat. constr.</div>
+                  </div>
+                  <div className="rounded bg-slate-50 px-1.5 py-1 ring-1 ring-slate-200/70">
+                    <div className="text-[11px] font-bold text-slate-900">
+                      {hexProps.sii_densidad}
+                    </div>
+                    <div className="text-[9px] text-slate-500">Densificación</div>
+                  </div>
+                </div>
+                <div className="mt-1.5 flex items-center justify-between text-[10px] text-slate-500">
+                  <span>
+                    Depto{" "}
+                    <strong className="font-mono text-slate-800">
+                      ×{hexProps.factor_micro_precio_depto.toFixed(2).replace(".", ",")}
+                    </strong>
+                    {" · "}Casa{" "}
+                    <strong className="font-mono text-slate-800">
+                      ×{hexProps.factor_micro_precio_casa.toFixed(2).replace(".", ",")}
+                    </strong>
+                  </span>
+                  <span className="text-[9.5px] text-slate-400">VUT suelo SII</span>
+                </div>
+              </div>
+            )}
+
+            {selected.kind === "comuna" &&
+              selected.props.sii_vut_mediana_uf_m2 !== undefined && (
+                <div className="mt-2 rounded-lg bg-white px-2.5 py-1.5 text-[10.5px] text-slate-600 ring-1 ring-slate-200">
+                  Suelo SII mediano:{" "}
+                  <strong className="font-mono text-slate-900">
+                    {selected.props.sii_vut_mediana_uf_m2.toLocaleString("es-CL", {
+                      minimumFractionDigits: 1,
+                      maximumFractionDigits: 1,
+                    })}{" "}
+                    UF/m²
+                  </strong>{" "}
+                  · <strong>{selected.props.sii_ah_count ?? 0}</strong> áreas homogéneas ({siiPeriodo})
+                </div>
+              )}
 
             {isProp && propEval && (
               <div className="mt-2 rounded-lg bg-white px-2.5 py-1.5 text-[11px] ring-1 ring-slate-200">
