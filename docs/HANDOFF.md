@@ -5,8 +5,7 @@ Documento de traspaso autocontenido para continuar el desarrollo en una nueva co
 ---
 
 ## 1. Estado Actual del Proyecto
-**Fases 0, 1, 2, 3 y 4 (MVP local completo + Jardines/Salas Cuna + Calidad Académica PAES 2026 & SNED 2026–2027 + Micro-seguridad Carabineros S.T.O.P. & Plan Cuadrante + Calibración micro SII Reavalúo 2026 Depto vs. Casa + Supabase PostGIS/RLS + Auth opcional & persistencia nube con fallback local) están completas, validadas, compiladas en producción y guardadas en Git.**
-* *Pendiente operativo de Fase 4:* cargar los **25 lotes SQL ya generados (`4,70 MB`)** en `pipeline/data/raw/supabase_sql/` hacia `hogar-santiago` (`odayutltdbnmvbucwklo`) usando `python d:\Hogar\pipeline\src\04_load_supabase.py --mode db` con `SUPABASE_DB_URL` (porque el MCP `execute_sql` no acepta archivos locales).
+**Fases 0, 1, 2, 3 y 4 (MVP local completo + Jardines/Salas Cuna + Calidad Académica PAES 2026 & SNED 2026–2027 + Micro-seguridad Carabineros S.T.O.P. & Plan Cuadrante + Calibración micro SII Reavalúo 2026 Depto vs. Casa + Supabase PostGIS/RLS cargado y verificado + Auth opcional & persistencia nube con fallback local) están 100% completas, validadas, compiladas en producción y guardadas en Git.**
 
 ### Historial de commits en `d:\Hogar`
 * `2d8506f` — Fase 0 y Fase 1: estructura, pipeline de datos abiertos Gran Santiago y esquema PostGIS.
@@ -18,14 +17,15 @@ Documento de traspaso autocontenido para continuar el desarrollo en una nueva co
 * `0cb991c` — Integración de **sectorización micro de seguridad (Carabineros S.T.O.P. 12m + Plan Cuadrante RM en ficha)**: modulación intra-comunal `±15 pts` en torno al ancla ENUSC+CEAD, asignación de Cuadrante/Comisaría en ficha/comparador/PDF (sin capa visual de cuadrantes en el mapa) y PostGIS.
 * `8b25764` — Regla de continuidad del proyecto en `GEMINI.md` (y regla global en `~/.gemini/GEMINI.md`) para dejar siempre todo verificado, documentado y commiteado al terminar cada cambio.
 * `a7a26f7` — **Calibración micro de precios con Áreas Homogéneas del SII (Reavalúo No Agrícola 2026)**: factores diferenciados **Depto** `[0,75; 1,32]` vs. **Casa** `[0,65; 1,48]` + auditoría de precios comunales 2025–2026.
-* *(este commit)* — **Fase 4: Supabase + PostGIS + Auth opcional y sincronización en la nube:**
-  * Proyecto creado en Supabase Free: **`hogar-santiago`** (`ref`: `odayutltdbnmvbucwklo`, región `sa-east-1`, Postgres `17.12`).
-  * `pipeline/sql/001_postgis_schema.sql` actualizado y aplicado (`init_postgis_schema`): PostGIS en esquema `extensions`, columnas `poblacion`/`delitos_dmcs`/`violencia_tasa_100k` en `comunas`, índices únicos parciales en `zone_prices`, triggers `sync_user_property_geom` y `touch_updated_at`, RLS + `GRANT` explícitos en las 6 tablas (`get_advisors(security)` = `[]`) y RPC `public.find_nearest_hexagon`.
-  * `pipeline/src/04_load_supabase.py` (`--mode export-sql | db | rest`) + `pipeline/.env.example`. Se generaron **25 archivos SQL idempotentes (`4,70 MB`)** en `pipeline/data/raw/supabase_sql/` (ignorado por Git).
-  * App web (`web/`): `@supabase/supabase-js` pineado (`--save-exact`), `.env.example`, `.env.local` (ignorado), `lib/supabase.ts`, `lib/cloudStorage.ts`, `components/AuthModal.tsx`, sección **Mis perfiles guardados** en `PreferencesPanel.tsx`, botón/estado Auth en el header de `HogarExplorer.tsx` y fallback automático a `localStorage` (+ reintento sin FKs espaciales ante error `23503` si `hexagons` aún no se ha cargado).
+* `75ccf9e` — **Fase 4:** Supabase `hogar-santiago` (`odayutltdbnmvbucwklo`, `sa-east-1`), esquema PostGIS/RLS/RPC (`init_postgis_schema`), `04_load_supabase.py`, Auth opcional y sincronización nube/local en `web/`.
+* `77cf6b6` — Auto-carga de `pipeline/.env` en `04_load_supabase.py` e instalación de `psycopg 3.3.10`.
+* *(este commit)* — **Fase 4 verificada:** carga completa de los **25 lotes SQL** en PostGIS (`37` comunas, `2.533` hexágonos, `2.570` `zone_prices`, `8.530` `pois`), RPC espacial y asesores de seguridad verificados.
 
 **Últimas verificaciones:**
-* Supabase `list_tables` → 6 tablas creadas con `rls_enabled: true`; `get_advisors(security)` → `lints: []`.
+* Carga PostGIS (`04_load_supabase.py --mode db`) → `Carga completa (25 archivos aplicados).`
+* Conteos Supabase verificados: `comunas=37`, `hexagons=2533`, `zone_prices=2570` (`37` comuna + `2533` hexagon), `pois=8530` (`colegio=2705`, `parque=1787`, `parvularia=1340`, `farmacia=1224`, `cesfam_consultorio=555`, `supermercado=508`, `hospital_clinica=179`, `metro=127`, `urgencia_sapu_sar=105`).
+* RPC `public.find_nearest_hexagon(-70.6095, -33.4216)` → `hx_13123_1824` (**Providencia**, Metro **Los Leones**, `dist_m=110.8`).
+* `get_advisors(security)` → `lints: []` (6 tablas con `rls_enabled: true`).
 * `python pipeline/src/03_validate.py` → `VALIDACIÓN EXITOSA`.
 * `npm run build` en `d:\Hogar\web` → `exit code 0`, 0 errores TypeScript.
 
@@ -179,15 +179,12 @@ d:\Hogar\
    * Ya integrado con factores diferenciados **Depto** `[0,75; 1,32]` y **Casa** `[0,65; 1,48]` sobre las 37 comunas y respaldo SII en ficha, comparador, PDF y PostGIS.
    * Futuro (comercialización): evaluar fuentes licenciadas de transacciones efectivas (CBR), alianzas con corredoras o crowdsourcing verificado.
 
-### B. Fase 4 — Supabase + PostGIS + Auth opcional (ESQUEMA Y WEB COMPLETADOS)
+### B. Fase 4 — Supabase + PostGIS + Auth opcional (COMPLETADO Y VERIFICADO)
 1. **Proyecto creado:** `hogar-santiago` (`odayutltdbnmvbucwklo`, región `sa-east-1`, plan Free).
 2. **Esquema + RLS + RPC aplicados:** `pipeline/sql/001_postgis_schema.sql` aplicado como migración `init_postgis_schema` (`6` tablas con RLS habilitado y `get_advisors(security)` limpio).
-3. **Web integrada con fallback local:** `AuthModal`, `PreferencesPanel` (Mis perfiles guardados), `HogarExplorer` (sync automático al iniciar sesión) y `cloudStorage.ts` listos.
-4. **Pendiente único para poblar tablas territoriales en PostGIS:**
-   * Pegar la URI **Session pooler** (`SUPABASE_DB_URL=...`, desde Supabase Dashboard → **Connect**) en `pipeline/.env` (ya creado e ignorado por Git; `psycopg[binary]` ya instalado y `04_load_supabase.py` auto-carga `.env`).
-   * Ejecutar `python d:\Hogar\pipeline\src\04_load_supabase.py --mode db` (los 25 lotes SQL ya están generados en `pipeline/data/raw/supabase_sql/`).
-   * Verificar conteos (`37` comunas, `2.533` hexágonos, `2.570` `zone_prices`, `8.530` `pois`) y probar `SELECT * FROM public.find_nearest_hexagon(-70.6095, -33.4216);`.
-5. **Siguiente paso opcional:** Desplegar `d:\Hogar\web` en **Vercel** configurando `NEXT_PUBLIC_SUPABASE_URL` y `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`.
+3. **Datos PostGIS cargados y verificados:** `25` lotes SQL aplicados vía `04_load_supabase.py --mode db` → `37` comunas, `2.533` hexágonos, `2.570` `zone_prices`, `8.530` `pois` y RPC `public.find_nearest_hexagon(-70.6095, -33.4216)` operativo (`hx_13123_1824`, Providencia / Metro Los Leones).
+4. **Web integrada con fallback local:** `AuthModal`, `PreferencesPanel` (Mis perfiles guardados), `HogarExplorer` (sync automático al iniciar sesión) y `cloudStorage.ts` listos.
+5. **Siguiente paso opcional:** Probar la app localmente (`npm run dev` en `d:\Hogar\web`) verificando login/registro + sincronización nube, o desplegar `d:\Hogar\web` en **Vercel** configurando `NEXT_PUBLIC_SUPABASE_URL` y `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`.
 
 ### C. Pulidos menores opcionales detectados en QA
 * En viewport apilado (`< 1024px`), la barra inferior `Comparar (N)` puede rozar el borde izquierdo de la leyenda (`bottom-8 right-12`): si el usuario lo nota, ajustar `bottom-20` o compactar la leyenda en pantallas `< 1024px`.
