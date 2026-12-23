@@ -17,7 +17,15 @@ import {
   LogIn,
   HardDrive,
 } from "lucide-react";
-import { DEFAULT_PREFERENCES, evaluateZone } from "@/lib/scoring";
+import {
+  DEFAULT_COMMUTE,
+  DEFAULT_FINANCIERO,
+  DEFAULT_PREFERENCES,
+  DEFAULT_SUB_PESOS,
+  cloneSubPesos,
+  evaluateZone,
+} from "@/lib/scoring";
+import { computeCommuteMap, type CommuteGraph, type HexCommuteResult } from "@/lib/commute";
 import {
   evaluateUserProperty,
   findNearestHexagon,
@@ -80,12 +88,17 @@ export function HogarExplorer() {
   const [heatmapMetric, setHeatmapMetric] = useState<HeatmapMetric>("score_total");
   const [layers, setLayers] = useState<LayerVisibility>({
     metro: true,
+    transporteFuturo: false,
+    ciclovias: false,
     salud: false,
     educacion: false,
     parvularia: false,
     servicios: false,
     radios: true,
   });
+
+  const [commuteGraph, setCommuteGraph] = useState<CommuteGraph | null>(null);
+  const [pickingCommute, setPickingCommute] = useState(false);
 
   const [selected, setSelected] = useState<SelectedZone | null>(null);
   const [focusTarget, setFocusTarget] = useState<FocusTarget | null>(null);
@@ -221,19 +234,53 @@ export function HogarExplorer() {
       fetchJson<LoadedDatasets["comunas"]>("/data/comunas_gran_santiago.geojson"),
       fetchJson<LoadedDatasets["hexagons"]>("/data/hexagons_gran_santiago.geojson"),
       fetchJson<LoadedDatasets["metro"]>("/data/pois_metro.geojson"),
+      fetchJson<LoadedDatasets["transporteExtra"]>("/data/pois_transporte_extra.geojson"),
+      fetchJson<LoadedDatasets["ciclovias"]>("/data/pois_ciclovias.geojson"),
       fetchJson<LoadedDatasets["salud"]>("/data/pois_salud.geojson"),
       fetchJson<LoadedDatasets["educacion"]>("/data/pois_educacion.geojson"),
       fetchJson<LoadedDatasets["parvularia"]>("/data/pois_parvularia.geojson"),
       fetchJson<LoadedDatasets["servicios"]>("/data/pois_servicios.geojson"),
       fetchJson<LoadedDatasets["metadata"]>("/data/metadata.json"),
     ])
-      .then(([comunas, hexagons, metro, salud, educacion, parvularia, servicios, metadata]) => {
-        if (!active) return;
-        setDatasets({ comunas, hexagons, metro, salud, educacion, parvularia, servicios, metadata });
-      })
+      .then(
+        ([
+          comunas,
+          hexagons,
+          metro,
+          transporteExtra,
+          ciclovias,
+          salud,
+          educacion,
+          parvularia,
+          servicios,
+          metadata,
+        ]) => {
+          if (!active) return;
+          setDatasets({
+            comunas,
+            hexagons,
+            metro,
+            transporteExtra,
+            ciclovias,
+            salud,
+            educacion,
+            parvularia,
+            servicios,
+            metadata,
+          });
+        }
+      )
       .catch((err) => {
         if (!active) return;
         setError(err instanceof Error ? err.message : "No se pudieron cargar los datos.");
+      });
+    // Carga paralela no bloqueante del grafo de traslados offline (~550 KB)
+    fetchJson<CommuteGraph>("/data/commute_graph.json")
+      .then((g) => {
+        if (active) setCommuteGraph(g);
+      })
+      .catch(() => {
+        // Opcional: si no está disponible, la app sigue operando sin widget de viaje
       });
     return () => {
       active = false;
@@ -261,34 +308,70 @@ export function HogarExplorer() {
     [hexByIdMap, datasets]
   );
 
+  const commuteMap = useMemo(() => {
+    if (!commuteGraph || !prefs.commute || prefs.commute.destinos.length === 0) return null;
+    return computeCommuteMap(commuteGraph, prefs.commute.destinos);
+  }, [commuteGraph, prefs.commute]);
+
+  const comunaRepHexMap = useMemo(() => {
+    const out = new Map<number, string>();
+    if (!datasets) return out;
+    const byCom = new Map<number, HexagonProps[]>();
+    for (const f of datasets.hexagons.features) {
+      const p = f.properties;
+      const arr = byCom.get(p.cod_comuna) ?? [];
+      arr.push(p);
+      byCom.set(p.cod_comuna, arr);
+    }
+    for (const cf of datasets.comunas.features) {
+      const cp = cf.properties;
+      const arr = byCom.get(cp.cod_comuna) ?? [];
+      let bestId = "";
+      let bestD = Infinity;
+      for (const h of arr) {
+        const d = Math.hypot(h.lon - cp.lon, h.lat - cp.lat);
+        if (d < bestD) {
+          bestD = d;
+          bestId = h.hex_id;
+        }
+      }
+      if (bestId) out.set(cp.cod_comuna, bestId);
+    }
+    return out;
+  }, [datasets]);
+
   const comunaEvalMap = useMemo(() => {
     const m = new Map<number, EvaluatedZone>();
     if (!datasets) return m;
     for (const f of datasets.comunas.features) {
-      m.set(f.properties.cod_comuna, evaluateZone(f.properties, prefs));
+      const repHex = comunaRepHexMap.get(f.properties.cod_comuna);
+      const cRes: HexCommuteResult | null = repHex && commuteMap ? commuteMap.get(repHex) ?? null : null;
+      m.set(f.properties.cod_comuna, evaluateZone(f.properties, prefs, cRes, ufClpRef));
     }
     return m;
-  }, [datasets, prefs]);
+  }, [datasets, prefs, commuteMap, comunaRepHexMap, ufClpRef]);
 
   const hexEvalMap = useMemo(() => {
     const m = new Map<string, EvaluatedZone>();
     if (!datasets) return m;
     for (const f of datasets.hexagons.features) {
-      m.set(f.properties.hex_id, evaluateZone(f.properties, prefs));
+      const cRes = commuteMap ? commuteMap.get(f.properties.hex_id) ?? null : null;
+      m.set(f.properties.hex_id, evaluateZone(f.properties, prefs, cRes, ufClpRef));
     }
     return m;
-  }, [datasets, prefs]);
+  }, [datasets, prefs, commuteMap, ufClpRef]);
 
   const propertyEvalMap = useMemo(() => {
     const m = new Map<string, PropertyEvaluation>();
     for (const prop of userProperties) {
       const hex = resolveHexForProperty(prop);
       if (hex) {
-        m.set(prop.id, evaluateUserProperty(prop, hex, prefs, ufClpRef));
+        const cRes = commuteMap ? commuteMap.get(hex.hex_id) ?? null : null;
+        m.set(prop.id, evaluateUserProperty(prop, hex, prefs, ufClpRef, cRes));
       }
     }
     return m;
-  }, [userProperties, resolveHexForProperty, prefs, ufClpRef]);
+  }, [userProperties, resolveHexForProperty, prefs, ufClpRef, commuteMap]);
 
   const comunaItems = useMemo(() => {
     if (!datasets) return [];
@@ -399,6 +482,11 @@ export function HogarExplorer() {
         superficieM2: prefs.superficieM2,
         soloEnPresupuesto: prefs.soloEnPresupuesto,
         pesos: { ...prefs.pesos },
+        subConfig: {
+          subPesos: cloneSubPesos(prefs.subPesos),
+          financiero: { ...prefs.financiero },
+          commute: { ...prefs.commute, destinos: [...prefs.commute.destinos] },
+        },
         zonasFavoritas: [],
         createdAt: new Date().toISOString(),
       };
@@ -422,6 +510,15 @@ export function HogarExplorer() {
       superficieM2: profile.superficieM2,
       soloEnPresupuesto: profile.soloEnPresupuesto,
       pesos: { ...profile.pesos },
+      subPesos: profile.subConfig?.subPesos
+        ? cloneSubPesos(profile.subConfig.subPesos)
+        : cloneSubPesos(DEFAULT_SUB_PESOS),
+      financiero: profile.subConfig?.financiero
+        ? { ...DEFAULT_FINANCIERO, ...profile.subConfig.financiero }
+        : { ...DEFAULT_FINANCIERO },
+      commute: profile.subConfig?.commute
+        ? { ...DEFAULT_COMMUTE, ...profile.subConfig.commute }
+        : { ...DEFAULT_COMMUTE },
     });
   }, []);
 
@@ -587,11 +684,28 @@ export function HogarExplorer() {
     setFocusTarget({ lon, lat, zoom: 13.2, nonce: Date.now() });
   }, []);
 
-  const handleMapPick = useCallback((lon: number, lat: number) => {
-    setPickedCoords({ lon, lat });
-    setPickMode(false);
-    setSidebarTab("props");
-  }, []);
+  const handleMapPick = useCallback(
+    (lon: number, lat: number) => {
+      if (pickingCommute) {
+        const cur = prefs.commute ?? DEFAULT_COMMUTE;
+        const nextDest = {
+          id: `dest_${Date.now()}`,
+          label: `Destino ${cur.destinos.length >= 1 ? 2 : 1}`,
+          lon,
+          lat,
+          modo: "tp" as const,
+        };
+        const nextList = cur.destinos.length >= 2 ? [cur.destinos[0], nextDest] : [...cur.destinos, nextDest];
+        setPrefs({ ...prefs, commute: { ...cur, destinos: nextList } });
+        setPickingCommute(false);
+        return;
+      }
+      setPickedCoords({ lon, lat });
+      setPickMode(false);
+      setSidebarTab("props");
+    },
+    [pickingCommute, prefs]
+  );
 
   if (error) {
     return (
@@ -612,7 +726,7 @@ export function HogarExplorer() {
       <div className="flex h-screen flex-col items-center justify-center gap-3 bg-slate-50 p-6">
         <Loader2 className="h-8 w-8 animate-spin text-emerald-600" />
         <div className="text-sm font-medium text-slate-700">
-          Cargando Gran Santiago (37 comunas y 2.533 micro-zonas)...
+          Cargando Gran Santiago (37 comunas habitadas y transporte multimodal)...
         </div>
       </div>
     );
@@ -738,6 +852,11 @@ export function HogarExplorer() {
                 onSaveProfile={handleSaveProfile}
                 onApplyProfile={handleApplyProfile}
                 onDeleteProfile={handleDeleteProfile}
+                pickingCommute={pickingCommute}
+                onTogglePickCommute={() => {
+                  setPickMode(false);
+                  setPickingCommute((v) => !v);
+                }}
               />
             ) : sidebarTab === "ranking" ? (
               <RankingList
@@ -794,7 +913,8 @@ export function HogarExplorer() {
             selected={selected}
             focusTarget={focusTarget}
             userProperties={userProperties}
-            pickMode={pickMode}
+            commuteDestinations={prefs.commute?.destinos ?? []}
+            pickMode={pickMode || pickingCommute}
             pickedCoords={pickedCoords}
             onMapPick={handleMapPick}
             onSelectProperty={handleSelectProperty}
@@ -815,13 +935,20 @@ export function HogarExplorer() {
           />
 
           {/* Pick mode banner */}
-          {pickMode && (
-            <div className="pointer-events-auto absolute left-1/2 top-16 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full bg-violet-700 px-4 py-1.5 text-xs font-semibold text-white shadow-lg">
+          {(pickMode || pickingCommute) && (
+            <div className={`pointer-events-auto absolute left-1/2 top-16 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full px-4 py-1.5 text-xs font-semibold text-white shadow-lg ${pickingCommute ? "bg-teal-700" : "bg-violet-700"}`}>
               <Crosshair className="h-3.5 w-3.5 animate-pulse" />
-              <span>Haz clic en el mapa para ubicar tu propiedad</span>
+              <span>
+                {pickingCommute
+                  ? "Haz clic en el mapa para fijar tu destino laboral / estudio"
+                  : "Haz clic en el mapa para ubicar tu propiedad"}
+              </span>
               <button
                 type="button"
-                onClick={() => setPickMode(false)}
+                onClick={() => {
+                  setPickMode(false);
+                  setPickingCommute(false);
+                }}
                 className="ml-1 rounded-full bg-white/20 p-0.5 hover:bg-white/30"
               >
                 <X className="h-3 w-3" />

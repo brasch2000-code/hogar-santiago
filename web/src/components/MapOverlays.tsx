@@ -123,6 +123,42 @@ export function MapOverlays({
                 <span className="flex items-center gap-2">
                   <input
                     type="checkbox"
+                    checked={layers.transporteFuturo}
+                    onChange={() => onToggleLayer("transporteFuturo")}
+                    className="h-3.5 w-3.5 rounded border-slate-300 text-emerald-600"
+                  />
+                  <span className="flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-full bg-violet-600 ring-1 ring-dashed ring-slate-400" />
+                    Tren Nos + Futuro L7–L9/EFE
+                  </span>
+                </span>
+                <span className="font-mono text-[10px] text-slate-400">
+                  {(metadata.counts.tren_efe_nos ?? 0) + (metadata.counts.transporte_futuro ?? 0)}
+                </span>
+              </label>
+
+              <label className="flex cursor-pointer items-center justify-between gap-2">
+                <span className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={layers.ciclovias}
+                    onChange={() => onToggleLayer("ciclovias")}
+                    className="h-3.5 w-3.5 rounded border-slate-300 text-emerald-600"
+                  />
+                  <span className="flex items-center gap-1.5">
+                    <span className="h-1 w-3 rounded bg-cyan-600" />
+                    Ciclovías ({metadata.counts.ciclovias_km ?? 0} km)
+                  </span>
+                </span>
+                <span className="font-mono text-[10px] text-slate-400">
+                  {metadata.counts.ciclovias_tramos ?? 0}
+                </span>
+              </label>
+
+              <label className="flex cursor-pointer items-center justify-between gap-2">
+                <span className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
                     checked={layers.salud}
                     onChange={() => onToggleLayer("salud")}
                     className="h-3.5 w-3.5 rounded border-slate-300 text-emerald-600"

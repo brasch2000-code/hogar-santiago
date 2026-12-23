@@ -7,7 +7,9 @@ Uso:
 from __future__ import annotations
 
 import json
+import math
 import sys
+import unicodedata
 from pathlib import Path
 
 import numpy as np
@@ -46,10 +48,13 @@ def main() -> int:
     comunas_fc = load_fc("comunas_gran_santiago.geojson")
     hex_fc = load_fc("hexagons_gran_santiago.geojson")
     metro_fc = load_fc("pois_metro.geojson")
+    trans_extra_fc = load_fc("pois_transporte_extra.geojson")
+    ciclovias_fc = load_fc("pois_ciclovias.geojson")
     salud_fc = load_fc("pois_salud.geojson")
     edu_fc = load_fc("pois_educacion.geojson")
     prv_fc = load_fc("pois_parvularia.geojson")
     serv_fc = load_fc("pois_servicios.geojson")
+    commute_graph = json.loads((PROC / "commute_graph.json").read_text(encoding="utf-8"))
     meta = json.loads((PROC / "metadata.json").read_text(encoding="utf-8"))
 
     # 1. Comunas checks
@@ -102,23 +107,59 @@ def main() -> int:
 
     # 2. Hexagons checks
     n_hex = len(hex_fc["features"])
-    check(1200 <= n_hex <= 4500, f"Hexágonos en rango [1200, 4500] (got {n_hex})", errors)
+    check(1200 <= n_hex <= 2900, f"Hexágonos HABITADOS en rango [1200, 2900] (got {n_hex})", errors)
     df_h = pd.DataFrame([f["properties"] for f in hex_fc["features"]])
+    com_hex_counts = df_h.groupby("comuna").size()
+    check(
+        len(com_hex_counts) == 37 and int(com_hex_counts.min()) >= 5,
+        f"Las 37 comunas retienen >= 5 hexágonos habitados (comunas={len(com_hex_counts)}, mín={int(com_hex_counts.min())})",
+        errors,
+    )
     score_cols = [
         "score_transporte",
+        "score_trans_metro_tren",
+        "score_trans_bus",
+        "score_trans_auto",
+        "score_trans_bici",
+        "score_trans_futuro",
         "score_calidad_colegios",
         "score_acceso_colegios",
         "score_colegios",
+        "score_edu_jardines",
+        "score_edu_salas_cuna",
         "score_parvularia",
         "score_educacion",
         "score_salud",
+        "score_sal_primaria",
+        "score_sal_urgencia",
+        "score_sal_primaria_pub",
+        "score_sal_urg_pub",
+        "score_sal_primaria_priv",
+        "score_sal_urg_priv",
         "score_servicios",
+        "score_serv_parques",
+        "score_serv_super",
+        "score_serv_farma",
+        "score_serv_barrio",
         "score_seguridad",
+        "score_seg_vehicular_resid",
         "score_enusc",
         "score_gravedad_cead",
     ]
     extra_nonnull = [
         "metro_comb_dist_m",
+        "tren_dist_m",
+        "buses_punta_1h_500m",
+        "auto_min_centro_punta",
+        "auto_taco_extra_pct",
+        "ciclovia_dist_m",
+        "ciclovia_km_1km",
+        "futuro_dist_m",
+        "parque_dist_m",
+        "parques_ha_1km",
+        "ferias_800m",
+        "comercios_barrio_800m",
+        "deporte_cultura_800m",
         "jardin_dist_m",
         "jardines_1km",
         "salas_cuna_1km",
@@ -134,6 +175,12 @@ def main() -> int:
         "enusc_vhdv_pct",
         "homicidios_tasa_100k",
         "lesiones_graves_tasa_100k",
+        "portonazos_tasa_100k",
+        "robo_vivienda_tasa_100k",
+        "aire_mp25_anual",
+        "alerta_aire",
+        "alerta_ruido",
+        "alerta_falla_san_ramon",
         "factor_micro_precio_depto",
         "factor_micro_precio_casa",
         "sii_ah_codigo",
@@ -221,6 +268,69 @@ def main() -> int:
 
     check(110 <= n_metro <= 165, f"Estaciones Metro deduplicadas en [110, 165] (got {n_metro})", errors)
     check(n_comb == 17, f"Estaciones Metro combinación == 17 (got {n_comb})", errors)
+    metro_names_low = [f["properties"].get("nombre", "").lower() for f in metro_fc["features"]]
+    check(
+        all("alameda" != nm and "metrotren" not in nm for nm in metro_names_low),
+        "Bug 4: pois_metro.geojson sin estación EFE Alameda / Metrotren",
+        errors,
+    )
+
+    tren_feats = [f for f in trans_extra_fc["features"] if f["properties"].get("categoria") == "tren_efe"]
+    fut_feats = [f for f in trans_extra_fc["features"] if f["properties"].get("categoria") == "transporte_futuro"]
+    check(len(tren_feats) == 10, f"EFE Tren Nos == 10 estaciones (got {len(tren_feats)})", errors)
+    check(len(fut_feats) >= 60, f"Estaciones futuras Metro/EFE >= 60 (got {len(fut_feats)})", errors)
+
+    def _norm(s: str) -> str:
+        return "".join(ch for ch in unicodedata.normalize("NFD", str(s).lower()) if unicodedata.category(ch) != "Mn")
+
+    bad_salud_terms = ("clinica dental", "centro dental", "sapu dental", "laboratorio clinico", "dialisis", "gendarmeria", "penitenciari", "atencion remota", "hospital digital")
+    bad_salud = [
+        f["properties"].get("nombre", "")
+        for f in salud_fc["features"]
+        if any(t in _norm(f"{f['properties'].get('nombre', '')} {f['properties'].get('subcategoria', '')}") for t in bad_salud_terms)
+        or (
+            "dental" in _norm(f"{f['properties'].get('nombre', '')} {f['properties'].get('subcategoria', '')}")
+            and "medico" not in _norm(f"{f['properties'].get('nombre', '')}")
+        )
+    ]
+    check(len(bad_salud) == 0, f"Bug 1: 0 establecimientos excluidos en pois_salud.geojson (got {len(bad_salud)})", errors)
+
+    # Bug 3: urban centroids close to an inhabited hexagon of the same comuna
+    m_lat = 111320.0
+    m_lon = 111320.0 * math.cos(math.radians(-33.4489))
+    max_cent_dist = 0.0
+    for _, crow in df_c.iterrows():
+        sub_c = df_h[df_h["cod_comuna"] == crow["cod_comuna"]]
+        dists_c = np.hypot((sub_c["lon"] - crow["lon"]) * m_lon, (sub_c["lat"] - crow["lat"]) * m_lat)
+        max_cent_dist = max(max_cent_dist, float(dists_c.min()))
+    check(max_cent_dist <= 1500.0, f"Bug 3: centroides comunales urbanos <= 1500 m de hex habitado (max={max_cent_dist:.0f} m)", errors)
+
+    # Parques por pertenencia (0 m) y ha verdes
+    n_pk_zero = int((df_h["parque_dist_m"] == 0).sum())
+    check(n_pk_zero >= 200 and float(df_h["parques_ha_1km"].max()) > 5.0, f"Parques poligonales: hex con dist=0 m ({n_pk_zero}) y ha_1km máx={df_h['parques_ha_1km'].max():.1f}", errors)
+
+    # Bug 2: consistencia AH code -> Cat./Dens. (segunda y tercera letra de código SII si es H/X/C)
+    ah_mismatches = 0
+    for _, hrow in df_h.iterrows():
+        code = str(hrow["sii_ah_codigo"] or "").upper()
+        if len(code) >= 3 and code[0] in ("H", "X", "C"):
+            c_map = {"A": "Alta", "B": "Alta", "M": "Media", "C": "Media", "D": "Baja", "E": "Baja"}
+            d_map = {"A": "Alta", "M": "Media", "B": "Baja"}
+            # En SII, algunos códigos usan dígitos; solo validar cuando siguen esquema letra clara
+            if code[1] in ("A", "M", "B") and code[2] in d_map:
+                if code[1] == "A" and hrow["sii_cat_constructiva"] != "Alta":
+                    ah_mismatches += 1
+    check(ah_mismatches == 0, f"Bug 2: consistencia SII código AH vs categoría (discrepancias={ah_mismatches})", errors)
+
+    # Ciclovías y commute_graph.json
+    check(len(ciclovias_fc["features"]) >= 1500, f"Ciclovías OSM tramos >= 1500 (got {len(ciclovias_fc['features'])})", errors)
+    check(
+        len(commute_graph.get("auto", {}).get("nodes", [])) >= 1000
+        and len(commute_graph.get("tp", {}).get("nodes", [])) >= 1000,
+        f"commute_graph.json válido (auto={len(commute_graph.get('auto', {}).get('nodes', []))}, tp={len(commute_graph.get('tp', {}).get('nodes', []))})",
+        errors,
+    )
+
     check(n_salud >= 200, f"Centros de salud DEIS >= 200 (got {n_salud})", errors)
     check(n_edu >= 500, f"Colegios MINEDUC >= 500 (got {n_edu})", errors)
     check(n_reg >= 1400, f"Colegios regulares K-12 >= 1400 (got {n_reg})", errors)

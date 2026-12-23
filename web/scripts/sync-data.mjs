@@ -23,7 +23,7 @@ if (!fs.existsSync(srcDir)) {
 
   const files = fs
     .readdirSync(srcDir)
-    .filter((f) => f.endsWith(".geojson") || f === "metadata.json");
+    .filter((f) => f.endsWith(".geojson") || f.endsWith(".json"));
 
   if (files.length === 0) {
     console.error(`[sync-data] No hay archivos .geojson ni metadata.json en ${srcDir}`);

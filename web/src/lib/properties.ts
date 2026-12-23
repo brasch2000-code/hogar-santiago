@@ -1,5 +1,9 @@
+import type { HexCommuteResult } from "./commute";
 import {
+  computeMortgageMonthlyClp,
   computePriceScore,
+  computeSubDimensionScores,
+  DEFAULT_FINANCIERO,
   formatCLP,
   formatMeters,
   formatUF,
@@ -84,8 +88,10 @@ export function evaluateUserProperty(
   prop: UserProperty,
   hex: HexagonProps,
   prefs: SearchPreferences,
-  ufClpRef: number
+  ufClpRef: number,
+  commuteResult?: HexCommuteResult | null
 ): PropertyEvaluation {
+  const fin = prefs.financiero ?? DEFAULT_FINANCIERO;
   const m2 = Math.max(1, prop.superficieM2);
   const precioM2 = prop.precioValor / m2;
   const sectorRefM2 = getUnitPrice(hex, prop.operacion, prop.tipologia);
@@ -99,29 +105,53 @@ export function evaluateUserProperty(
     ? (prop.precioValor * ufClpRef) / 240
     : (prop.precioValor * 240) / Math.max(ufClpRef, 1);
 
-  const calzaPresupuesto = precioComparableEnPrefs <= prefs.presupuestoMax;
-  const diffPresupuestoPct =
-    ((precioComparableEnPrefs - prefs.presupuestoMax) / Math.max(prefs.presupuestoMax, 1)) * 100;
-  const scorePrecio =
-    Math.round(computePriceScore(precioComparableEnPrefs, prefs.presupuestoMax) * 10) / 10;
+  const gastoComunEstimadoClp =
+    fin.incluirGastosComunes && prop.tipologia === "depto"
+      ? Math.round(m2 * Math.max(0, fin.gastoComunClpM2))
+      : 0;
 
+  let dividendoEstimadoClp: number | null = null;
+  let effectiveCost = precioComparableEnPrefs;
+  let effectiveBudget = prefs.presupuestoMax;
+
+  if (prefs.operacion === "venta") {
+    dividendoEstimadoClp = computeMortgageMonthlyClp(precioComparableEnPrefs, fin, ufClpRef);
+    if (fin.usarSimuladorHipotecario) {
+      effectiveCost = dividendoEstimadoClp + gastoComunEstimadoClp;
+      effectiveBudget = Math.max(1, fin.dividendoMaxClp);
+    }
+  } else if (gastoComunEstimadoClp > 0) {
+    effectiveCost = precioComparableEnPrefs + gastoComunEstimadoClp;
+  }
+
+  const calzaPresupuesto = effectiveCost <= effectiveBudget;
+  const diffPresupuestoPct = ((effectiveCost - effectiveBudget) / Math.max(effectiveBudget, 1)) * 100;
+  const scorePrecio = Math.round(computePriceScore(effectiveCost, effectiveBudget) * 10) / 10;
+
+  const subs = computeSubDimensionScores(hex, prefs, commuteResult);
   const w = getNormalizedWeights(prefs.pesos);
   const scoreTotalRaw =
     w.precio * scorePrecio +
-    w.seguridad * hex.score_seguridad +
-    w.transporte * hex.score_transporte +
-    w.educacion * hex.score_educacion +
-    w.salud * hex.score_salud +
-    w.servicios * hex.score_servicios;
+    w.seguridad * subs.seguridad +
+    w.transporte * subs.transporte +
+    w.educacion * subs.educacion +
+    w.salud * subs.salud +
+    w.servicios * subs.servicios;
   const scoreTotal = Math.round(Math.max(0, Math.min(100, scoreTotalRaw)) * 10) / 10;
+  const maxMin = prefs.commute?.maxMinutosViaje ?? null;
+  const cumpleMaxMinutos = !maxMin || !commuteResult ? true : commuteResult.minPunta <= maxMin;
 
   return {
     precioM2,
     precioTotalEstimado: prop.precioValor,
+    gastoComunEstimadoClp,
+    dividendoEstimadoClp,
     calzaPresupuesto,
     diffPresupuestoPct,
     scorePrecio,
     scoreTotal,
+    commuteResult: commuteResult ?? null,
+    cumpleMaxMinutos,
     sectorRefM2,
     diffVsSectorPct,
     operacionCoincide,
@@ -129,12 +159,12 @@ export function evaluateUserProperty(
     metricMap: {
       score_total: scoreTotal,
       score_precio: scorePrecio,
-      score_seguridad: hex.score_seguridad,
-      score_transporte: hex.score_transporte,
-      score_educacion: hex.score_educacion,
+      score_seguridad: subs.seguridad,
+      score_transporte: subs.transporte,
+      score_educacion: subs.educacion,
       score_calidad_colegios: hex.score_calidad_colegios,
-      score_salud: hex.score_salud,
-      score_servicios: hex.score_servicios,
+      score_salud: subs.salud,
+      score_servicios: subs.servicios,
     },
   };
 }

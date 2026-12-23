@@ -31,9 +31,10 @@ PRICE_SOURCE = "referencia_pieza_a_sii_2026"
 
 POI_FILES: list[tuple[str, str, str | None]] = [
     ("pois_metro.geojson", "OSM Overpass", "metro"),
+    ("pois_transporte_extra.geojson", "EFE / Metro Futuro", None),
     ("pois_salud.geojson", "DEIS MINSAL", None),
     ("pois_educacion.geojson", "MINEDUC 2026 + PAES/SNED", "colegio"),
-    ("pois_parvularia.geojson", "IDE Chile Parvularia", "parvularia"),
+    ("pois_parvularia.geojson", "IDE Chile Parvularia + MINEDUC + OSM", "parvularia"),
     ("pois_servicios.geojson", "OSM Overpass", None),
 ]
 
@@ -90,6 +91,35 @@ COMUNA_COLS = [
     "hex_count",
     "sii_vut_mediana_uf_m2",
     "sii_ah_count",
+    "portonazos_tasa_100k",
+    "robo_vivienda_tasa_100k",
+    "score_seg_vehicular_resid",
+    "score_trans_metro_tren",
+    "score_trans_bus",
+    "score_trans_auto",
+    "score_trans_bici",
+    "score_trans_futuro",
+    "score_edu_jardines",
+    "score_edu_salas_cuna",
+    "score_sal_primaria",
+    "score_sal_urgencia",
+    "score_sal_primaria_pub",
+    "score_sal_urg_pub",
+    "score_sal_primaria_priv",
+    "score_sal_urg_priv",
+    "score_serv_parques",
+    "score_serv_super",
+    "score_serv_farma",
+    "score_serv_barrio",
+    "auto_min_centro_punta",
+    "auto_min_sanhattan_punta",
+    "auto_taco_extra_pct",
+    "ciclovia_km_prom",
+    "sii_plusvalia_suelo_pct",
+    "cap_rate_bruto_depto_pct",
+    "cap_rate_bruto_casa_pct",
+    "aire_mp25_anual",
+    "alerta_aire",
 ]
 
 HEX_COLS = [
@@ -162,6 +192,53 @@ HEX_COLS = [
     "sii_cat_constructiva",
     "sii_densidad",
     "sii_ah_origen",
+    "portonazos_tasa_100k",
+    "robo_vivienda_tasa_100k",
+    "score_seg_vehicular_resid",
+    "tren_dist_m",
+    "tren_cercano",
+    "buses_punta_1h_500m",
+    "rutas_punta_500m",
+    "autopista_dist_m",
+    "autopista_cercana",
+    "auto_min_centro_punta",
+    "auto_min_sanhattan_punta",
+    "auto_taco_extra_pct",
+    "ciclovia_dist_m",
+    "ciclovia_km_1km",
+    "futuro_estacion_cercana",
+    "futuro_linea_cercana",
+    "futuro_dist_m",
+    "parque_dist_m",
+    "parque_cercano",
+    "parques_ha_1km",
+    "ferias_800m",
+    "comercios_barrio_800m",
+    "deporte_cultura_800m",
+    "score_trans_metro_tren",
+    "score_trans_bus",
+    "score_trans_auto",
+    "score_trans_bici",
+    "score_trans_futuro",
+    "score_edu_jardines",
+    "score_edu_salas_cuna",
+    "score_sal_primaria",
+    "score_sal_urgencia",
+    "score_sal_primaria_pub",
+    "score_sal_urg_pub",
+    "score_sal_primaria_priv",
+    "score_sal_urg_priv",
+    "score_serv_parques",
+    "score_serv_super",
+    "score_serv_farma",
+    "score_serv_barrio",
+    "sii_plusvalia_suelo_pct",
+    "cap_rate_bruto_depto_pct",
+    "cap_rate_bruto_casa_pct",
+    "aire_mp25_anual",
+    "alerta_aire",
+    "alerta_ruido",
+    "alerta_falla_san_ramon",
 ]
 
 PRICE_COLS = [
@@ -369,6 +446,16 @@ def build_hexagons_sql(out_dir: Path) -> list[Path]:
         "stop_robos_fuerza_12m",
         "stop_hurtos_12m",
         "sii_vut_clp_m2",
+        "tren_dist_m",
+        "buses_punta_1h_500m",
+        "rutas_punta_500m",
+        "autopista_dist_m",
+        "ciclovia_dist_m",
+        "futuro_dist_m",
+        "parque_dist_m",
+        "ferias_800m",
+        "comercios_barrio_800m",
+        "deporte_cultura_800m",
     }
     rows: list[str] = []
     for feat in fc["features"]:
@@ -504,6 +591,27 @@ def build_pois_sql(out_dir: Path) -> list[Path]:
     return write_batched_sql(out_dir, "04_pois", header, rows, suffix, max_rows=1000)
 
 
+def build_cleanup_stale_sql(out_dir: Path) -> list[Path]:
+    """Elimina hexágonos despoblados y POIs filtrados que hayan quedado de cargas previas."""
+    hex_fc = load_json(PROC / "hexagons_gran_santiago.geojson")
+    valid_hex_ids = [sql_lit(f["properties"]["hex_id"]) for f in hex_fc["features"]]
+
+    valid_poi_ids: list[str] = []
+    for fname, _fuente, _forced_cat in POI_FILES:
+        fc = load_json(PROC / fname)
+        for f in fc["features"]:
+            valid_poi_ids.append(sql_lit(f["properties"]["id"]))
+
+    lines = [
+        "-- Limpieza idempotente de filas obsoletas (hexágonos despoblados y POIs filtrados v2)",
+        f"DELETE FROM public.hexagons WHERE NOT (hex_id = ANY(ARRAY[{','.join(valid_hex_ids)}]::text[]));",
+        f"DELETE FROM public.pois WHERE NOT (poi_id = ANY(ARRAY[{','.join(valid_poi_ids)}]::text[]));",
+    ]
+    path = out_dir / "05_cleanup_stale.sql"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return [path]
+
+
 def mode_export_sql(sql_dir: Path) -> list[Path]:
     sql_dir.mkdir(parents=True, exist_ok=True)
     for old in sql_dir.glob("*.sql"):
@@ -514,6 +622,7 @@ def mode_export_sql(sql_dir: Path) -> list[Path]:
     files.extend(build_hexagons_sql(sql_dir))
     files.extend(build_zone_prices_sql(sql_dir))
     files.extend(build_pois_sql(sql_dir))
+    files.extend(build_cleanup_stale_sql(sql_dir))
 
     print(f"[export-sql] Generados {len(files)} archivos SQL en {sql_dir}")
     for f in files:

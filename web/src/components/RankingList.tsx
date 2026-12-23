@@ -62,8 +62,9 @@ export function RankingList({
   const filteredComunas = useMemo(() => {
     const q = query.trim().toLowerCase();
     return [...comunaItems]
-      .filter((i) => (!q || i.props.comuna.toLowerCase().includes(q)))
+      .filter((i) => !q || i.props.comuna.toLowerCase().includes(q))
       .filter((i) => !prefs.soloEnPresupuesto || i.evalData.calzaPresupuesto)
+      .filter((i) => i.evalData.cumpleMaxMinutos)
       .sort((a, b) => b.evalData.scoreTotal - a.evalData.scoreTotal);
   }, [comunaItems, query, prefs.soloEnPresupuesto]);
 
@@ -79,6 +80,7 @@ export function RankingList({
           i.props.metro_comb_cercano.toLowerCase().includes(q)
       )
       .filter((i) => !prefs.soloEnPresupuesto || i.evalData.calzaPresupuesto)
+      .filter((i) => i.evalData.cumpleMaxMinutos)
       .sort((a, b) => b.evalData.scoreTotal - a.evalData.scoreTotal)
       .slice(0, 40);
   }, [hexItems, comunaFilter, query, prefs.soloEnPresupuesto]);
@@ -165,7 +167,7 @@ export function RankingList({
                           {item.props.comuna}
                         </span>
                       </div>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] text-slate-600">
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-600">
                         <span className="font-medium">{formatTotal(item.evalData.precioTotalEstimado)}</span>
                         <span
                           className={`rounded px-1 py-0.2 text-[10px] font-medium ${
@@ -174,6 +176,11 @@ export function RankingList({
                         >
                           {diff <= 0 ? `${Math.round(diff)}%` : `+${Math.round(diff)}%`}
                         </span>
+                        {item.evalData.commuteResult && (
+                          <span className="rounded bg-indigo-50 px-1 py-0.2 text-[10px] font-semibold text-indigo-700">
+                            ~{Math.round(item.evalData.commuteResult.minPunta)} min
+                          </span>
+                        )}
                       </div>
                     </div>
                     <span
@@ -187,16 +194,16 @@ export function RankingList({
                   <div className="mt-2 flex items-center justify-between gap-2 border-t border-slate-100 pt-1.5 text-[10px] text-slate-500">
                     <div className="flex items-center gap-2">
                       <span>
-                        Seg <strong className="text-slate-800">{Math.round(item.props.score_seguridad)}</strong>
+                        Seg <strong className="text-slate-800">{Math.round(item.evalData.metricMap.score_seguridad)}</strong>
                       </span>
                       <span>
-                        Trans <strong className="text-slate-800">{Math.round(item.props.score_transporte)}</strong>
+                        Trans <strong className="text-slate-800">{Math.round(item.evalData.metricMap.score_transporte)}</strong>
                       </span>
                       <span>
-                        Edu <strong className="text-slate-800">{Math.round(item.props.score_educacion)}</strong>
+                        Edu <strong className="text-slate-800">{Math.round(item.evalData.metricMap.score_educacion)}</strong>
                       </span>
                       <span>
-                        Serv <strong className="text-slate-800">{Math.round(item.props.score_servicios)}</strong>
+                        Serv <strong className="text-slate-800">{Math.round(item.evalData.metricMap.score_servicios)}</strong>
                       </span>
                     </div>
                     <button
@@ -259,7 +266,7 @@ export function RankingList({
                         </span>
                       )}
                     </div>
-                    <div className="mt-0.5 flex items-center gap-2 text-[11px] text-slate-600">
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
                       <span className="font-medium">{formatTotal(item.evalData.precioTotalEstimado)}</span>
                       <span
                         className={`rounded px-1 text-[10px] font-medium ${
@@ -268,6 +275,11 @@ export function RankingList({
                       >
                         {diff <= 0 ? `${Math.round(diff)}%` : `+${Math.round(diff)}%`}
                       </span>
+                      {item.evalData.commuteResult && (
+                        <span className="rounded bg-indigo-50 px-1 text-[10px] font-semibold text-indigo-700">
+                          ~{Math.round(item.evalData.commuteResult.minPunta)} min
+                        </span>
+                      )}
                     </div>
                   </div>
                   <span
@@ -281,16 +293,16 @@ export function RankingList({
                 <div className="mt-2 flex items-center justify-between gap-2 border-t border-slate-100 pt-1.5 text-[10px] text-slate-500">
                   <div className="flex items-center gap-2">
                     <span>
-                      Seg <strong className="text-slate-800">{Math.round(item.props.score_seguridad)}</strong>
+                      Seg <strong className="text-slate-800">{Math.round(item.evalData.metricMap.score_seguridad)}</strong>
                     </span>
                     <span>
-                      Trans <strong className="text-slate-800">{Math.round(item.props.score_transporte)}</strong>
+                      Trans <strong className="text-slate-800">{Math.round(item.evalData.metricMap.score_transporte)}</strong>
                     </span>
                     <span>
-                      Edu <strong className="text-slate-800">{Math.round(item.props.score_educacion)}</strong>
+                      Edu <strong className="text-slate-800">{Math.round(item.evalData.metricMap.score_educacion)}</strong>
                     </span>
                     <span>
-                      Serv <strong className="text-slate-800">{Math.round(item.props.score_servicios)}</strong>
+                      Serv <strong className="text-slate-800">{Math.round(item.evalData.metricMap.score_servicios)}</strong>
                     </span>
                   </div>
                   <button

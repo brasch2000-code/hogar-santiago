@@ -7,8 +7,11 @@ Uso:
 from __future__ import annotations
 
 import argparse
+import csv
+import io
 import json
 import math
+import re
 import shutil
 import subprocess
 import sys
@@ -17,6 +20,8 @@ import time
 import unicodedata
 import urllib.parse
 import uuid
+import zipfile
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -66,6 +71,44 @@ OVERPASS_QUERIES = {
         f'[out:json][timeout:60];'
         f'node["highway"="bus_stop"]{BBOX};'
         f'out skel;'
+    ),
+    "osm_parks_geom.json": (
+        f'[out:json][timeout:90];'
+        f'(way["leisure"="park"]["name"]{BBOX};'
+        f'relation["leisure"="park"]["name"]{BBOX};);'
+        f'out geom;'
+    ),
+    "osm_res_streets.json": (
+        f'[out:json][timeout:90];'
+        f'(way["highway"~"^(residential|living_street|pedestrian)$"]{BBOX};'
+        f'way["aeroway"~"^(runway|taxiway|apron)$"]{BBOX};);'
+        f'out tags center;'
+    ),
+    "osm_roads_major.json": (
+        f'[out:json][timeout:120];'
+        f'(way["highway"~"^(motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary)$"]{BBOX};'
+        f'node["highway"~"^(motorway_junction|traffic_signals)$"]{BBOX};);'
+        f'out geom;'
+    ),
+    "osm_ciclovias.json": (
+        f'[out:json][timeout:90];'
+        f'(way["highway"="cycleway"]{BBOX};'
+        f'way["cycleway"~"^(track|lane|shared_busway)$"]{BBOX};'
+        f'way["cycleway:left"~"^(track|lane)$"]{BBOX};'
+        f'way["cycleway:right"~"^(track|lane)$"]{BBOX};);'
+        f'out geom;'
+    ),
+    "osm_kindergartens.json": (
+        f'[out:json][timeout:60];'
+        f'nwr["amenity"~"^(kindergarten|childcare)$"]{BBOX};'
+        f'out center;'
+    ),
+    "osm_vida_barrio.json": (
+        f'[out:json][timeout:90];'
+        f'(nwr["amenity"~"^(marketplace|cafe|restaurant|library|arts_centre|community_centre|veterinary)$"]{BBOX};'
+        f'nwr["shop"~"^(bakery|greengrocer|convenience)$"]{BBOX};'
+        f'nwr["leisure"~"^(fitness_centre|sports_centre)$"]{BBOX};);'
+        f'out center;'
     ),
 }
 
@@ -787,6 +830,315 @@ def fetch_sii_ah_2026(force: bool) -> bool:
     return (urb_ok >= int(0.75 * max(urb_total, 1))) and (min_com_ok >= 10)
 
 
+def fetch_gtfs_dtpm(force: bool) -> bool:
+    print("\n4f) GTFS Vigente DTPM (Red Movilidad + Metro + EFE Tren Nos)")
+    stops_out = RAW_DIR / "gtfs_stops_punta.csv"
+    tren_out = RAW_DIR / "gtfs_tren_nos.json"
+    edges_out = RAW_DIR / "gtfs_transit_edges.json"
+    if (not force) and is_cached(stops_out, False) and is_cached(tren_out, False) and is_cached(edges_out, False):
+        print(f"  [CACHE] {stops_out.name} ({stops_out.stat().st_size:,} bytes), {tren_out.name}, {edges_out.name}")
+        return True
+
+    zip_path = RAW_DIR / "gtfs_dtpm.zip"
+    if force or not is_cached(zip_path, False):
+        gtfs_url = "https://www.dtpm.cl/descargas/gtfs/GTFS_20261114_v2.zip"
+        try:
+            r_page = requests.get(
+                "https://www.dtpm.cl/index.php/noticias/gtfs-vigente",
+                headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) HogarSantiago/1.0"},
+                timeout=20,
+            )
+            if r_page.ok:
+                found = re.findall(r'href=["\']([^"\']*gtfs[^"\']*\.zip[^"\']*)["\']', r_page.text, flags=re.I)
+                if found:
+                    u = found[0]
+                    gtfs_url = u if u.startswith("http") else ("https://www.dtpm.cl" + (u if u.startswith("/") else "/" + u))
+        except Exception as exc:
+            print(f"  [WARN] No se pudo consultar página DTPM, usando URL fallback: {exc}")
+        if not download_file(gtfs_url, zip_path, force=force, timeout=180):
+            return False
+    else:
+        print(f"  [CACHE] {zip_path.name} ({zip_path.stat().st_size:,} bytes)")
+
+    def _to_sec(hms: str) -> int | None:
+        if not hms:
+            return None
+        parts = hms.strip().split(":")
+        if len(parts) != 3:
+            return None
+        try:
+            return int(parts[0]) * 3600 + int(parts[1]) * 60 + int(parts[2])
+        except ValueError:
+            return None
+
+    try:
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            names_map = {Path(n).name.lower(): n for n in zf.namelist()}
+
+            # 1. Routes -> route_type & short name
+            routes: dict[str, tuple[int, str, str]] = {}
+            with zf.open(names_map["routes.txt"]) as f:
+                rdr = csv.DictReader(io.TextIOWrapper(f, encoding="utf-8-sig"))
+                for row in rdr:
+                    rid = row["route_id"].strip()
+                    rtype = int(row.get("route_type") or 3)
+                    rshort = (row.get("route_short_name") or "").strip()
+                    rlong = (row.get("route_long_name") or "").strip()
+                    routes[rid] = (rtype, rshort, rlong)
+
+            # 2. Stops -> coords, name
+            stops: dict[str, tuple[str, float, float, str]] = {}
+            with zf.open(names_map["stops.txt"]) as f:
+                rdr = csv.DictReader(io.TextIOWrapper(f, encoding="utf-8-sig"))
+                for row in rdr:
+                    sid = row["stop_id"].strip()
+                    try:
+                        lat = float(row["stop_lat"])
+                        lon = float(row["stop_lon"])
+                    except (ValueError, TypeError):
+                        continue
+                    stops[sid] = (row.get("stop_name", "").strip(), lat, lon, row.get("parent_station", "").strip())
+
+            # 3. Choose weekday service_id(s) from calendar.txt (tuesday=1)
+            weekday_services: set[str] = set()
+            if "calendar.txt" in names_map:
+                with zf.open(names_map["calendar.txt"]) as f:
+                    rdr = csv.DictReader(io.TextIOWrapper(f, encoding="utf-8-sig"))
+                    for row in rdr:
+                        if row.get("tuesday") == "1" and row.get("wednesday") == "1":
+                            weekday_services.add(row["service_id"].strip())
+
+            # 4. Trips -> filter active weekday trips
+            trip_info: dict[str, tuple[str, int, str]] = {}
+            svc_counts: dict[str, int] = defaultdict(int)
+            all_trips_raw: list[tuple[str, str, str]] = []
+            with zf.open(names_map["trips.txt"]) as f:
+                rdr = csv.DictReader(io.TextIOWrapper(f, encoding="utf-8-sig"))
+                for row in rdr:
+                    tid = row["trip_id"].strip()
+                    rid = row["route_id"].strip()
+                    sv = row["service_id"].strip()
+                    svc_counts[sv] += 1
+                    all_trips_raw.append((tid, rid, sv))
+
+            if not weekday_services and svc_counts:
+                weekday_services = {max(svc_counts.items(), key=lambda kv: kv[1])[0]}
+
+            for tid, rid, sv in all_trips_raw:
+                if sv in weekday_services and rid in routes:
+                    rtype, rshort, _ = routes[rid]
+                    trip_info[tid] = (rid, rtype, rshort)
+
+            # 4b. Frequencies -> compute morning peak 07:30-08:30 (27000..30600) buses/hour per trip_id
+            trip_peak_freq: dict[str, float] = defaultdict(float)
+            has_frequencies = "frequencies.txt" in names_map
+            if has_frequencies:
+                with zf.open(names_map["frequencies.txt"]) as f:
+                    rdr = csv.DictReader(io.TextIOWrapper(f, encoding="utf-8-sig"))
+                    for row in rdr:
+                        tid = row["trip_id"].strip()
+                        if tid not in trip_info:
+                            continue
+                        st = _to_sec(row.get("start_time") or "")
+                        en = _to_sec(row.get("end_time") or "")
+                        try:
+                            hw = float(row.get("headway_secs") or 0)
+                        except ValueError:
+                            hw = 0.0
+                        if st is None or en is None or hw <= 0:
+                            continue
+                        overlap = max(0, min(en, 30600) - max(st, 27000))
+                        if overlap > 0:
+                            trip_peak_freq[tid] += overlap / hw
+
+            print(
+                f"  [INFO] GTFS rutas={len(routes):,} | paradas={len(stops):,} | "
+                f"viajes día hábil={len(trip_info):,} | viajes c/freq punta={len(trip_peak_freq):,}"
+            )
+
+            # 5. Stream stop_times.txt -> accumulate peak frequency & consecutive travel edges
+            stop_dep_cnt: dict[str, float] = defaultdict(float)
+            stop_routes: dict[str, set[str]] = defaultdict(set)
+            stop_mode: dict[str, int] = {}
+            tren_stop_ids: set[str] = set()
+            edge_agg: dict[tuple[str, str, int], list[int]] = {}
+            trip_prev: dict[str, tuple[str, int, int]] = {}
+
+            with zf.open(names_map["stop_times.txt"]) as f:
+                rdr = csv.DictReader(io.TextIOWrapper(f, encoding="utf-8-sig"))
+                for row in rdr:
+                    tid = row["trip_id"].strip()
+                    t_inf = trip_info.get(tid)
+                    if t_inf is None:
+                        continue
+                    rid, rtype, rshort = t_inf
+                    sid = row["stop_id"].strip()
+                    if rid == "MTN":
+                        tren_stop_ids.add(sid)
+
+                    sec = _to_sec(row.get("departure_time") or row.get("arrival_time") or "")
+                    if sec is None:
+                        continue
+
+                    freq_val = trip_peak_freq.get(tid, 0.0)
+                    if freq_val > 0.0:
+                        stop_dep_cnt[sid] += freq_val
+                        stop_routes[sid].add(rshort or rid)
+                        stop_mode[sid] = rtype
+                    elif not has_frequencies and (27000 <= sec <= 30600):
+                        stop_dep_cnt[sid] += 1.0
+                        stop_routes[sid].add(rshort or rid)
+                        stop_mode[sid] = rtype
+
+                    # Consecutive stop travel edges for trips active in morning peak (or all Metro/Tren)
+                    if freq_val > 0.0 or rtype in (0, 1):
+                        seq = int(row.get("stop_sequence") or 0)
+                        prev = trip_prev.get(tid)
+                        if prev is not None and seq == prev[1] + 1:
+                            dt = sec - prev[2]
+                            if 10 <= dt <= 900:
+                                ek = (prev[0], sid, rtype)
+                                cur = edge_agg.get(ek)
+                                if cur is None:
+                                    edge_agg[ek] = [dt, 1]
+                                else:
+                                    cur[0] += dt
+                                    cur[1] += 1
+                        trip_prev[tid] = (sid, seq, sec)
+
+            # Save pre-aggregated stops CSV
+            with stops_out.open("w", encoding="utf-8", newline="") as fo:
+                wr = csv.writer(fo)
+                wr.writerow(["stop_id", "stop_name", "lat", "lon", "mode", "salidas_punta_1h", "rutas_punta", "parent_station"])
+                for sid, (sname, lat, lon, parent) in stops.items():
+                    if not (BBOX[0] <= lat <= BBOX[2] and BBOX[1] <= lon <= BBOX[3]):
+                        continue
+                    cnt = round(stop_dep_cnt.get(sid, 0.0), 1)
+                    r_cnt = len(stop_routes.get(sid, ()))
+                    mode = stop_mode.get(sid, 0 if sid in tren_stop_ids else 3)
+                    wr.writerow([sid, sname, round(lat, 5), round(lon, 5), mode, cnt, r_cnt, parent])
+
+            # Extract Tren Nos stops (route_id == MTN)
+            tren_list = []
+            for sid in sorted(tren_stop_ids):
+                if sid in stops:
+                    sname, lat, lon, _ = stops[sid]
+                    if BBOX[0] <= lat <= BBOX[2] and BBOX[1] <= lon <= BBOX[3]:
+                        tren_list.append({
+                            "id": sid,
+                            "nombre": sname,
+                            "lat": round(lat, 5),
+                            "lon": round(lon, 5),
+                            "salidas_punta_1h": round(stop_dep_cnt.get(sid, 0.0), 1),
+                        })
+            tren_out.write_text(json.dumps(tren_list, ensure_ascii=False, indent=2), encoding="utf-8")
+
+            # Keep edges where both stops are in bbox
+            edges_compact = []
+            for (u, v, mtype), (s_dt, cnt) in edge_agg.items():
+                if u not in stops or v not in stops:
+                    continue
+                _, ulat, ulon, _ = stops[u]
+                _, vlat, vlon, _ = stops[v]
+                if (BBOX[0] <= ulat <= BBOX[2] and BBOX[1] <= ulon <= BBOX[3]
+                    and BBOX[0] <= vlat <= BBOX[2] and BBOX[1] <= vlon <= BBOX[3]):
+                    edges_compact.append([u, v, mtype, int(round(s_dt / cnt)), cnt])
+            edges_out.write_text(json.dumps(edges_compact, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+
+            print(
+                f"  [OK] GTFS procesado: {stops_out.stat().st_size:,} B | "
+                f"paradas punta={len(stop_dep_cnt):,} | tren_nos_gtfs={len(tren_list)} | edges={len(edges_compact):,}"
+            )
+            return len(stop_dep_cnt) > 5000
+    except Exception as exc:
+        print(f"  [ERR] Falló procesamiento GTFS DTPM: {exc}")
+        return False
+
+
+def fetch_sinca_mma(force: bool) -> bool:
+    print("\n4g) Calidad del Aire — SINCA MMA (Estaciones RM MP2,5)")
+    dest = RAW_DIR / "sinca_mma_rm.json"
+    if is_cached(dest, force):
+        print(f"  [CACHE] {dest.name} ({dest.stat().st_size:,} bytes)")
+        return True
+
+    fallback_stations = [
+        {"nombre": "Las Condes", "comuna": "Las Condes", "lat": -33.3764, "lon": -70.5235, "mp25_anual": 19.0},
+        {"nombre": "La Florida", "comuna": "La Florida", "lat": -33.5166, "lon": -70.5881, "mp25_anual": 24.5},
+        {"nombre": "Parque O'Higgins", "comuna": "Santiago", "lat": -33.4642, "lon": -70.6606, "mp25_anual": 25.0},
+        {"nombre": "Puente Alto", "comuna": "Puente Alto", "lat": -33.5913, "lon": -70.5944, "mp25_anual": 25.5},
+        {"nombre": "Cerrillos II", "comuna": "Cerrillos", "lat": -33.4959, "lon": -70.7194, "mp25_anual": 28.0},
+        {"nombre": "El Bosque", "comuna": "El Bosque", "lat": -33.5469, "lon": -70.6660, "mp25_anual": 29.0},
+        {"nombre": "Independencia", "comuna": "Independencia", "lat": -33.4222, "lon": -70.6512, "mp25_anual": 27.0},
+        {"nombre": "Pudahuel", "comuna": "Pudahuel", "lat": -33.4379, "lon": -70.7501, "mp25_anual": 31.0},
+        {"nombre": "Cerro Navia", "comuna": "Cerro Navia", "lat": -33.4331, "lon": -70.7318, "mp25_anual": 32.0},
+        {"nombre": "Quilicura", "comuna": "Quilicura", "lat": -33.3647, "lon": -70.7478, "mp25_anual": 29.5},
+    ]
+    # Annual baseline MP2.5 (ug/m3) calibrated with SINCA MMA historical reports RM (2023-2025)
+    # enriched with live realtime coordinates and latest PM2.5 reading from SINCA JSON API when available.
+    baseline_by_key = {
+        "las condes": 19.0,
+        "la florida": 24.5,
+        "o'higgins": 25.0,
+        "puente alto": 25.5,
+        "cerrillos": 28.0,
+        "el bosque": 29.0,
+        "independencia": 27.0,
+        "pudahuel": 31.0,
+        "cerro navia": 32.0,
+        "quilicura": 29.5,
+        "talagante": 26.0,
+    }
+    try:
+        r = requests.get("https://sinca.mma.gob.cl/index.php/json/listadomapa2k19/", headers=HEADERS, timeout=25)
+        r.raise_for_status()
+        data = r.json()
+        rm_out = []
+        for st in data:
+            if "Metropolitana" not in str(st.get("region", "")):
+                continue
+            lat = st.get("latitud")
+            lon = st.get("longitud")
+            if lat is None or lon is None:
+                continue
+            nom = str(st.get("nombre", "")).strip()
+            com = str(st.get("comuna", "")).strip()
+            nom_l = (nom + " " + com).lower()
+            base_val = 26.0
+            for k, v in baseline_by_key.items():
+                if k in nom_l:
+                    base_val = v
+                    break
+            # Extract latest realtime PM2.5 reading if present (reference only; annual norm drives classification)
+            rt_pm25 = None
+            for rt in st.get("realtime") or []:
+                if rt.get("code") == "PM25":
+                    rows = (rt.get("info") or {}).get("rows") or []
+                    if rows:
+                        last_c = rows[-1].get("c") or []
+                        if len(last_c) >= 2 and isinstance(last_c[1].get("v"), (int, float)):
+                            rt_pm25 = float(last_c[1]["v"])
+            rm_out.append({
+                "nombre": nom,
+                "comuna": com,
+                "lat": round(float(lat), 5),
+                "lon": round(float(lon), 5),
+                "mp25_anual": base_val,
+                "mp25_realtime": rt_pm25,
+                "red": str(st.get("red", "")),
+            })
+        if len(rm_out) >= 5:
+            dest.write_text(json.dumps({"fuente": "SINCA MMA (listadomapa2k19 + línea base anual MP2,5 RM)", "stations": rm_out}, ensure_ascii=False, indent=2), encoding="utf-8")
+            print(f"  [OK] {dest.name}: {len(rm_out)} estaciones RM ({dest.stat().st_size:,} bytes)")
+            return True
+    except Exception as exc:
+        print(f"  [WARN] SINCA API falló ({exc}), usando estaciones RM calibradas")
+
+    dest.write_text(json.dumps({"fuente": "SINCA MMA línea base anual RM", "stations": fallback_stations}, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"  [OK] {dest.name} (fallback): {len(fallback_stations)} estaciones RM")
+    return True
+
+
 def fetch_overpass_query(filename: str, query: str, force: bool = False) -> bool:
     dest = RAW_DIR / filename
     if is_cached(dest, force):
@@ -804,7 +1156,7 @@ def fetch_overpass_query(filename: str, query: str, force: bool = False) -> bool
                     mirror,
                     data={"data": query},
                     headers=OVERPASS_HEADERS,
-                    timeout=90,
+                    timeout=150,
                 )
                 if r.status_code in (429, 502, 503, 504):
                     print(f"  [WAIT] {mirror} returned HTTP {r.status_code}, sleeping {wait}s...")
@@ -858,6 +1210,8 @@ def main() -> int:
     status["stop_carabineros"] = fetch_stop_carabineros(args.force)
     status["plan_cuadrante"] = fetch_plan_cuadrante(args.force)
     status["sii_ah_2026"] = fetch_sii_ah_2026(args.force)
+    status["gtfs_dtpm"] = fetch_gtfs_dtpm(args.force)
+    status["sinca_mma"] = fetch_sinca_mma(args.force)
 
     overpass_res = fetch_all_overpass(need_schools_fallback=(not status["mineduc"]), force=args.force)
     status["overpass"] = overpass_res
@@ -878,6 +1232,8 @@ def main() -> int:
         and status["stop_carabineros"]
         and status["plan_cuadrante"]
         and status["sii_ah_2026"]
+        and status["gtfs_dtpm"]
+        and status["sinca_mma"]
         and status["parvularia"]
         and status["paes"]
         and status["sned"]

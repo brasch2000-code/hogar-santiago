@@ -1,5 +1,8 @@
+import type { CommuteDestination, CommuteGraph, HexCommuteResult } from "./commute";
+
 export type Operacion = "arriendo" | "venta";
 export type Tipologia = "depto" | "casa";
+export type SaludSistemaFiltro = "todos" | "publico" | "privado";
 
 export type WeightKey =
   | "precio"
@@ -79,6 +82,36 @@ export interface ComunaProps {
   arriendo_clp_m2_casa: number;
   sii_vut_mediana_uf_m2?: number;
   sii_ah_count?: number;
+  // v2: seguridad vehicular/residencial, multimodal, sub-scores, inversión y ambiente
+  portonazos_tasa_100k?: number;
+  robo_vivienda_tasa_100k?: number;
+  score_seg_vehicular_resid?: number;
+  score_trans_metro_tren?: number;
+  score_trans_bus?: number;
+  score_trans_auto?: number;
+  score_trans_bici?: number;
+  score_trans_futuro?: number;
+  score_edu_jardines?: number;
+  score_edu_salas_cuna?: number;
+  score_sal_primaria?: number;
+  score_sal_urgencia?: number;
+  score_sal_primaria_pub?: number;
+  score_sal_urg_pub?: number;
+  score_sal_primaria_priv?: number;
+  score_sal_urg_priv?: number;
+  score_serv_parques?: number;
+  score_serv_super?: number;
+  score_serv_farma?: number;
+  score_serv_barrio?: number;
+  auto_min_centro_punta?: number;
+  auto_min_sanhattan_punta?: number;
+  auto_taco_extra_pct?: number;
+  ciclovia_km_prom?: number;
+  sii_plusvalia_suelo_pct?: number;
+  cap_rate_bruto_depto_pct?: number;
+  cap_rate_bruto_casa_pct?: number;
+  aire_mp25_anual?: number;
+  alerta_aire?: string;
   es_precio_referencial: boolean;
 }
 
@@ -157,6 +190,54 @@ export interface HexagonProps {
   venta_uf_m2_casa: number;
   arriendo_clp_m2_depto: number;
   arriendo_clp_m2_casa: number;
+  // v2: multimodal, parques poligonales, vida de barrio, sub-scores, inversión y ambiente
+  tren_dist_m?: number;
+  tren_cercano?: string;
+  buses_punta_1h_500m?: number;
+  rutas_punta_500m?: number;
+  autopista_dist_m?: number;
+  autopista_cercana?: string;
+  auto_min_centro_punta?: number;
+  auto_min_sanhattan_punta?: number;
+  auto_taco_extra_pct?: number;
+  ciclovia_dist_m?: number;
+  ciclovia_km_1km?: number;
+  futuro_estacion_cercana?: string;
+  futuro_linea_cercana?: string;
+  futuro_dist_m?: number;
+  parque_dist_m?: number;
+  parque_cercano?: string;
+  parques_ha_1km?: number;
+  ferias_800m?: number;
+  comercios_barrio_800m?: number;
+  deporte_cultura_800m?: number;
+  score_trans_metro_tren?: number;
+  score_trans_bus?: number;
+  score_trans_auto?: number;
+  score_trans_bici?: number;
+  score_trans_futuro?: number;
+  score_edu_jardines?: number;
+  score_edu_salas_cuna?: number;
+  score_sal_primaria?: number;
+  score_sal_urgencia?: number;
+  score_sal_primaria_pub?: number;
+  score_sal_urg_pub?: number;
+  score_sal_primaria_priv?: number;
+  score_sal_urg_priv?: number;
+  score_serv_parques?: number;
+  score_serv_super?: number;
+  score_serv_farma?: number;
+  score_serv_barrio?: number;
+  score_seg_vehicular_resid?: number;
+  portonazos_tasa_100k?: number;
+  robo_vivienda_tasa_100k?: number;
+  sii_plusvalia_suelo_pct?: number;
+  cap_rate_bruto_depto_pct?: number;
+  cap_rate_bruto_casa_pct?: number;
+  aire_mp25_anual?: number;
+  alerta_aire?: string;
+  alerta_ruido?: string;
+  alerta_falla_san_ramon?: boolean;
 }
 
 export interface GeoJSONFeature<P> {
@@ -237,6 +318,29 @@ export interface ServicioPoiProps {
   cod_comuna: number;
 }
 
+export interface TransporteExtraPoiProps {
+  id: string;
+  nombre: string;
+  categoria: "tren_efe" | "transporte_futuro";
+  subcategoria: string;
+  es_combinacion?: boolean;
+  lineas_comb?: string;
+  linea?: string;
+  modo?: string;
+  estado?: string;
+  horizonte?: string;
+  peso_temporal?: number;
+  salidas_punta_1h?: number;
+  cod_comuna: number;
+}
+
+export interface CicloviaProps {
+  id: string;
+  nombre: string;
+  superficie?: string;
+  len_m?: number;
+}
+
 export interface DatasetMetadata {
   generated_at_utc: string;
   region: string;
@@ -246,6 +350,10 @@ export interface DatasetMetadata {
     hexagons: number;
     metro: number;
     metro_combinaciones: number;
+    tren_efe_nos?: number;
+    transporte_futuro?: number;
+    ciclovias_tramos?: number;
+    ciclovias_km?: number;
     salud: number;
     educacion: number;
     colegios_regulares: number;
@@ -257,6 +365,10 @@ export interface DatasetMetadata {
     supermercados: number;
     farmacias: number;
     parques: number;
+    ferias_libres?: number;
+    comercios_barrio?: number;
+    deporte_cultura?: number;
+    estaciones_sinca?: number;
     paraderos_bus_indexados: number;
     cuadrantes_rm: number;
     sii_ah_unicas?: number;
@@ -285,6 +397,62 @@ export interface DatasetMetadata {
   };
 }
 
+export interface SubPesosConfig {
+  seguridad: {
+    enusc: number;
+    violento: number;
+    vehicularResid: number;
+    intensidadMicroStopPct: number;
+  };
+  transporte: {
+    metroTren: number;
+    bus: number;
+    auto: number;
+    bici: number;
+    futuro: number;
+  };
+  educacion: {
+    calidad: number;
+    acceso: number;
+    jardines: number;
+    salasCuna: number;
+  };
+  salud: {
+    sistema: SaludSistemaFiltro;
+    primaria: number;
+    urgencia: number;
+  };
+  servicios: {
+    parques: number;
+    supermercados: number;
+    farmacias: number;
+    barrio: number;
+  };
+}
+
+export interface FinancieroConfig {
+  incluirGastosComunes: boolean;
+  gastoComunClpM2: number;
+  usarSimuladorHipotecario: boolean;
+  piePct: number;
+  plazoAnios: number;
+  tasaAnualPct: number;
+  dividendoMaxClp: number;
+}
+
+export interface CommuteConfig {
+  destinos: CommuteDestination[];
+  integrarEnTransporte: boolean;
+  pesoCommutePct: number;
+  maxMinutosViaje: number | null;
+}
+
+export interface ProfileSubConfig {
+  subPesos?: SubPesosConfig;
+  financiero?: FinancieroConfig;
+  commute?: CommuteConfig;
+}
+
 export interface SearchPreferences {
   operacion: Operacion;
   tipologia: Tipologia;
@@ -292,10 +460,15 @@ export interface SearchPreferences {
   superficieM2: number;
   soloEnPresupuesto: boolean;
   pesos: Record<WeightKey, number>;
+  subPesos: SubPesosConfig;
+  financiero: FinancieroConfig;
+  commute: CommuteConfig;
 }
 
 export interface LayerVisibility {
   metro: boolean;
+  transporteFuturo: boolean;
+  ciclovias: boolean;
   salud: boolean;
   educacion: boolean;
   parvularia: boolean;
@@ -332,6 +505,7 @@ export interface SavedProfile {
   superficieM2: number;
   soloEnPresupuesto: boolean;
   pesos: Record<WeightKey, number>;
+  subConfig?: ProfileSubConfig;
   zonasFavoritas: string[];
   createdAt: string;
 }
@@ -349,10 +523,14 @@ export type CompareItem =
 export interface EvaluatedZone {
   precioM2: number;
   precioTotalEstimado: number;
+  gastoComunEstimadoClp: number;
+  dividendoEstimadoClp: number | null;
   calzaPresupuesto: boolean;
   diffPresupuestoPct: number;
   scorePrecio: number;
   scoreTotal: number;
+  commuteResult: HexCommuteResult | null;
+  cumpleMaxMinutos: boolean;
   metricMap: Record<HeatmapMetric, number>;
 }
 
@@ -379,9 +557,12 @@ export interface LoadedDatasets {
   comunas: GeoJSONCollection<ComunaProps>;
   hexagons: GeoJSONCollection<HexagonProps>;
   metro: GeoJSONCollection<MetroPoiProps>;
+  transporteExtra: GeoJSONCollection<TransporteExtraPoiProps>;
+  ciclovias: GeoJSONCollection<CicloviaProps>;
   salud: GeoJSONCollection<SaludPoiProps>;
   educacion: GeoJSONCollection<EducacionPoiProps>;
   parvularia: GeoJSONCollection<ParvulariaPoiProps>;
   servicios: GeoJSONCollection<ServicioPoiProps>;
   metadata: DatasetMetadata;
+  commuteGraph?: CommuteGraph | null;
 }

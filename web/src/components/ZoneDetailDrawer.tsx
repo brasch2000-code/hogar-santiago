@@ -102,11 +102,11 @@ export function ZoneDetailDrawer({
 
   const dimScoreMap = {
     precio: evaluated.scorePrecio,
-    seguridad: p.score_seguridad,
-    transporte: p.score_transporte,
-    educacion: p.score_educacion,
-    salud: p.score_salud,
-    servicios: p.score_servicios,
+    seguridad: evaluated.metricMap.score_seguridad,
+    transporte: evaluated.metricMap.score_transporte,
+    educacion: evaluated.metricMap.score_educacion,
+    salud: evaluated.metricMap.score_salud,
+    servicios: evaluated.metricMap.score_servicios,
   };
 
   return (
@@ -378,7 +378,107 @@ export function ZoneDetailDrawer({
                 Valor referencial estimado (no proviene de avisos scrapeados). UF ref. {formatCLP(ufClpRef)}.
               </p>
             )}
+
+            {/* Gastos comunes / Dividendo estimado */}
+            {(evaluated.gastoComunEstimadoClp > 0 || (activeOp === "venta" && evaluated.dividendoEstimadoClp)) && (
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white px-2.5 py-1.5 text-[10.5px] ring-1 ring-slate-200">
+                {activeOp === "venta" && evaluated.dividendoEstimadoClp && (
+                  <span>
+                    Dividendo est. ({prefs.financiero.piePct}% pie, {prefs.financiero.plazoAnios}a):{" "}
+                    <strong className="font-mono text-slate-900">
+                      {formatCLP(evaluated.dividendoEstimadoClp)}/mes
+                    </strong>
+                  </span>
+                )}
+                {evaluated.gastoComunEstimadoClp > 0 && (
+                  <span>
+                    GC est.:{" "}
+                    <strong className="font-mono text-slate-900">
+                      +{formatCLP(evaluated.gastoComunEstimadoClp)}/mes
+                    </strong>
+                  </span>
+                )}
+              </div>
+            )}
           </section>
+
+          {/* Inversión y Plusvalía contextual (solo en modo Compra, 2C.4) */}
+          {activeOp === "venta" && (
+            <section className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3">
+              <div className="mb-1.5 flex items-center justify-between">
+                <h3 className="text-[11px] font-bold uppercase tracking-wide text-emerald-900">
+                  Inversión y Plusvalía
+                </h3>
+                <span className="text-[10px] font-medium text-emerald-700">Solo Compra</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2 text-center">
+                <div className="rounded-lg bg-white p-2 ring-1 ring-emerald-100">
+                  <div className="font-mono text-sm font-bold text-emerald-800">
+                    {(
+                      activeTip === "depto"
+                        ? p.cap_rate_bruto_depto_pct
+                        : p.cap_rate_bruto_casa_pct
+                    )?.toFixed(2).replace(".", ",") ?? "—"}
+                    %
+                  </div>
+                  <div className="text-[9.5px] text-slate-500">Cap Rate bruto anual</div>
+                </div>
+                <div className="rounded-lg bg-white p-2 ring-1 ring-emerald-100">
+                  <div className="font-mono text-sm font-bold text-slate-900">
+                    {p.sii_plusvalia_suelo_pct !== undefined
+                      ? `${p.sii_plusvalia_suelo_pct >= 0 ? "+" : ""}${p.sii_plusvalia_suelo_pct
+                          .toFixed(1)
+                          .replace(".", ",")}%`
+                      : "—"}
+                  </div>
+                  <div className="text-[9.5px] text-slate-500">Suelo SII 2022→2026</div>
+                </div>
+              </div>
+              {hexProps && hexProps.futuro_dist_m !== undefined && hexProps.futuro_dist_m <= 1200 && (
+                <div className="mt-2 rounded-lg bg-white px-2 py-1 text-[10.5px] text-violet-900 ring-1 ring-violet-100">
+                  Catalizador futuro: <strong>{hexProps.futuro_estacion_cercana}</strong> (
+                  {hexProps.futuro_linea_cercana}) a {formatMeters(hexProps.futuro_dist_m)}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* Sellos Ambientales pasivos (2C.2) */}
+          {(p.aire_mp25_anual !== undefined || (hexProps && (hexProps.alerta_ruido || hexProps.alerta_falla_san_ramon))) && (
+            <section className="flex flex-wrap gap-1.5">
+              {p.aire_mp25_anual !== undefined && (
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ${
+                    p.alerta_aire === "Buena"
+                      ? "bg-emerald-50 text-emerald-800 ring-emerald-200"
+                      : p.alerta_aire === "Moderada"
+                      ? "bg-amber-50 text-amber-800 ring-amber-200"
+                      : "bg-rose-50 text-rose-800 ring-rose-200"
+                  }`}
+                >
+                  Aire MP2,5: {p.aire_mp25_anual.toFixed(1).replace(".", ",")} µg/m³ ({p.alerta_aire})
+                </span>
+              )}
+              {hexProps?.alerta_ruido && (
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ${
+                    hexProps.alerta_ruido === "Baja"
+                      ? "bg-emerald-50 text-emerald-800 ring-emerald-200"
+                      : hexProps.alerta_ruido === "Moderada"
+                      ? "bg-amber-50 text-amber-800 ring-amber-200"
+                      : "bg-rose-50 text-rose-800 ring-rose-200"
+                  }`}
+                >
+                  Ruido: {hexProps.alerta_ruido}
+                </span>
+              )}
+              {hexProps?.alerta_falla_san_ramon && (
+                <span className="rounded-full bg-orange-50 px-2 py-0.5 text-[10px] font-semibold text-orange-900 ring-1 ring-orange-200">
+                  Cercano a traza Falla San Ramón (&lt;600 m)
+                </span>
+              )}
+            </section>
+          )}
 
           {/* Desglose 6 dimensiones */}
           <section className="space-y-2">
@@ -421,7 +521,7 @@ export function ZoneDetailDrawer({
                 Seguridad — Respaldo oficial
               </h3>
               <span className="font-mono text-xs font-bold text-slate-800">
-                {p.score_seguridad.toFixed(1)}/100
+                {evaluated.metricMap.score_seguridad.toFixed(1)}/100
               </span>
             </div>
             <div className="grid grid-cols-2 gap-2 text-xs">
@@ -431,7 +531,7 @@ export function ZoneDetailDrawer({
                   {p.enusc_vhdv_pct.toFixed(2).replace(".", ",")}%
                 </div>
                 <div className="text-[10px] text-slate-400">
-                  ENUSC {enuscPeriodo} · {p.score_enusc.toFixed(0)} pts (65%)
+                  ENUSC {enuscPeriodo} · {p.score_enusc.toFixed(0)} pts
                 </div>
               </div>
               <div className="rounded-lg bg-slate-50 p-2">
@@ -442,12 +542,30 @@ export function ZoneDetailDrawer({
                 <div className="text-[10px] text-slate-400">CEAD {ceadPeriodo}</div>
               </div>
               <div className="rounded-lg bg-slate-50 p-2">
+                <div className="text-[10px] text-slate-500">Portonazos / 100k</div>
+                <div className="font-mono text-sm font-bold text-slate-900">
+                  {p.portonazos_tasa_100k !== undefined
+                    ? p.portonazos_tasa_100k.toFixed(1).replace(".", ",")
+                    : "—"}
+                </div>
+                <div className="text-[10px] text-slate-400">Robo violento vehículo</div>
+              </div>
+              <div className="rounded-lg bg-slate-50 p-2">
+                <div className="text-[10px] text-slate-500">Robo vivienda / 100k</div>
+                <div className="font-mono text-sm font-bold text-slate-900">
+                  {p.robo_vivienda_tasa_100k !== undefined
+                    ? p.robo_vivienda_tasa_100k.toFixed(1).replace(".", ",")
+                    : "—"}
+                </div>
+                <div className="text-[10px] text-slate-400">Lugar habitado CEAD</div>
+              </div>
+              <div className="rounded-lg bg-slate-50 p-2">
                 <div className="text-[10px] text-slate-500">Lesiones graves / 100k</div>
                 <div className="font-mono text-sm font-bold text-slate-900">
                   {p.lesiones_graves_tasa_100k.toFixed(1).replace(".", ",")}
                 </div>
                 <div className="text-[10px] text-slate-400">
-                  Gravedad: {p.score_gravedad_cead.toFixed(0)} pts (35%)
+                  Gravedad: {p.score_gravedad_cead.toFixed(0)} pts
                 </div>
               </div>
               <div className="rounded-lg bg-slate-50 p-2">
@@ -528,17 +646,45 @@ export function ZoneDetailDrawer({
             </p>
           </section>
 
-          {/* Transporte */}
+          {/* Transporte multimodal */}
           <section className="rounded-xl border border-slate-200 p-3">
             <div className="mb-2 flex items-center justify-between">
               <h3 className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
                 <TrainFront className="h-4 w-4 text-rose-600" />
-                Transporte público
+                Transporte multimodal
               </h3>
               <span className="font-mono text-xs font-bold text-slate-800">
-                {p.score_transporte.toFixed(1)}/100
+                {evaluated.metricMap.score_transporte.toFixed(1)}/100
               </span>
             </div>
+            {evaluated.commuteResult && (
+              <div className="mb-2 rounded-lg bg-teal-50 px-2.5 py-1.5 text-[11px] text-teal-900 ring-1 ring-teal-200">
+                Viaje a tus destinos en hora punta:{" "}
+                <strong className="font-mono">~{Math.round(evaluated.commuteResult.minPunta)} min</strong>
+                {evaluated.commuteResult.tacoExtraPct !== null && (
+                  <span className="text-teal-700"> (+{evaluated.commuteResult.tacoExtraPct}% taco vs. libre)</span>
+                )}
+              </div>
+            )}
+            {p.score_trans_metro_tren !== undefined && (
+              <div className="mb-2 flex flex-wrap gap-1 text-[9.5px] font-semibold">
+                <span className="rounded bg-rose-50 px-1.5 py-0.5 text-rose-800">
+                  Metro/Tren {Math.round(p.score_trans_metro_tren)}
+                </span>
+                <span className="rounded bg-sky-50 px-1.5 py-0.5 text-sky-800">
+                  Bus {Math.round(p.score_trans_bus ?? 0)}
+                </span>
+                <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-800">
+                  Auto {Math.round(p.score_trans_auto ?? 0)}
+                </span>
+                <span className="rounded bg-cyan-50 px-1.5 py-0.5 text-cyan-800">
+                  Bici {Math.round(p.score_trans_bici ?? 0)}
+                </span>
+                <span className="rounded bg-violet-50 px-1.5 py-0.5 text-violet-800">
+                  Futuro {Math.round(p.score_trans_futuro ?? 0)}
+                </span>
+              </div>
+            )}
             {isMicro && hexProps ? (
               <dl className="space-y-1.5 text-xs">
                 <div className="flex items-center justify-between gap-2">
@@ -552,6 +698,14 @@ export function ZoneDetailDrawer({
                     )}
                   </dd>
                 </div>
+                {hexProps.tren_dist_m !== undefined && hexProps.tren_cercano && (
+                  <div className="flex items-center justify-between gap-2">
+                    <dt className="text-slate-500">EFE Tren Nos</dt>
+                    <dd className="text-right font-medium text-slate-900">
+                      {hexProps.tren_cercano} · {formatMeters(hexProps.tren_dist_m)}
+                    </dd>
+                  </div>
+                )}
                 <div className="flex items-center justify-between gap-2">
                   <dt className="text-slate-500">Combinación más cercana</dt>
                   <dd className="text-right font-medium text-slate-900">
@@ -559,15 +713,44 @@ export function ZoneDetailDrawer({
                   </dd>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <dt className="text-slate-500">Estaciones en 1 km</dt>
+                  <dt className="text-slate-500">Buses Red (punta 07:30–08:30)</dt>
                   <dd className="font-mono font-medium text-slate-900">
-                    {hexProps.metro_1km} ({hexProps.metro_comb_1km} comb.)
+                    {hexProps.buses_punta_1h_500m ?? 0}/h ({hexProps.rutas_punta_500m ?? 0} rec.)
                   </dd>
                 </div>
-                <div className="flex items-center justify-between gap-2">
-                  <dt className="text-slate-500">Paraderos Red en 500 m</dt>
-                  <dd className="font-mono font-medium text-slate-900">{hexProps.paraderos_500m}</dd>
-                </div>
+                {hexProps.auto_min_centro_punta !== undefined && (
+                  <div className="flex items-center justify-between gap-2">
+                    <dt className="text-slate-500">Auto punta Centro / Sanh.</dt>
+                    <dd className="font-mono font-medium text-slate-900">
+                      {Math.round(hexProps.auto_min_centro_punta)} / {Math.round(hexProps.auto_min_sanhattan_punta ?? 0)} min
+                    </dd>
+                  </div>
+                )}
+                {hexProps.auto_taco_extra_pct !== undefined && (
+                  <div className="flex items-center justify-between gap-2">
+                    <dt className="text-slate-500">Taco extra / autopista</dt>
+                    <dd className="text-right font-medium text-slate-900">
+                      +{Math.round(hexProps.auto_taco_extra_pct)}% · {formatMeters(hexProps.autopista_dist_m ?? 0)}
+                    </dd>
+                  </div>
+                )}
+                {hexProps.ciclovia_dist_m !== undefined && (
+                  <div className="flex items-center justify-between gap-2">
+                    <dt className="text-slate-500">Ciclovías</dt>
+                    <dd className="font-mono font-medium text-slate-900">
+                      {formatMeters(hexProps.ciclovia_dist_m)} · {(hexProps.ciclovia_km_1km ?? 0).toFixed(1)} km (1 km)
+                    </dd>
+                  </div>
+                )}
+                {hexProps.futuro_estacion_cercana && hexProps.futuro_dist_m !== undefined && (
+                  <div className="flex items-center justify-between gap-2">
+                    <dt className="text-slate-500">Futuro Metro/EFE</dt>
+                    <dd className="text-right font-medium text-violet-800">
+                      {hexProps.futuro_estacion_cercana} ({hexProps.futuro_linea_cercana}) ·{" "}
+                      {formatMeters(hexProps.futuro_dist_m)}
+                    </dd>
+                  </div>
+                )}
               </dl>
             ) : selected.kind === "comuna" ? (
               <dl className="space-y-1.5 text-xs">
@@ -583,6 +766,22 @@ export function ZoneDetailDrawer({
                     {formatMeters(selected.props.metro_dist_mediana_m)}
                   </dd>
                 </div>
+                {selected.props.auto_min_centro_punta !== undefined && (
+                  <div className="flex items-center justify-between gap-2">
+                    <dt className="text-slate-500">Auto punta prom. Centro / Sanh.</dt>
+                    <dd className="font-mono font-medium text-slate-900">
+                      {Math.round(selected.props.auto_min_centro_punta)} / {Math.round(selected.props.auto_min_sanhattan_punta ?? 0)} min
+                    </dd>
+                  </div>
+                )}
+                {selected.props.ciclovia_km_prom !== undefined && (
+                  <div className="flex items-center justify-between gap-2">
+                    <dt className="text-slate-500">Ciclovía prom. en 1 km</dt>
+                    <dd className="font-mono font-medium text-slate-900">
+                      {selected.props.ciclovia_km_prom.toFixed(1)} km
+                    </dd>
+                  </div>
+                )}
               </dl>
             ) : null}
           </section>
@@ -737,25 +936,49 @@ export function ZoneDetailDrawer({
               <div className="mb-1.5 flex items-center justify-between">
                 <h3 className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
                   <ShoppingBag className="h-4 w-4 text-emerald-600" />
-                  Servicios y áreas verdes (OSM)
+                  Servicios, parques y vida de barrio
                 </h3>
                 <span className="font-mono text-xs font-bold text-slate-800">
-                  {p.score_servicios.toFixed(1)}/100
+                  {evaluated.metricMap.score_servicios.toFixed(1)}/100
                 </span>
               </div>
               {isMicro && hexProps ? (
-                <div className="grid grid-cols-3 gap-1.5 text-center text-xs">
-                  <div className="rounded-lg bg-slate-50 py-1.5">
-                    <div className="font-mono font-bold text-slate-900">{hexProps.supermercados_1km}</div>
-                    <div className="text-[10px] text-slate-500">Super (1 km)</div>
+                <div className="space-y-2">
+                  <div className="grid grid-cols-3 gap-1.5 text-center text-xs">
+                    <div className="rounded-lg bg-slate-50 py-1.5">
+                      <div className="font-mono font-bold text-slate-900">{hexProps.supermercados_1km}</div>
+                      <div className="text-[10px] text-slate-500">Super (1 km)</div>
+                    </div>
+                    <div className="rounded-lg bg-slate-50 py-1.5">
+                      <div className="font-mono font-bold text-slate-900">{hexProps.farmacias_1km}</div>
+                      <div className="text-[10px] text-slate-500">Farma (1 km)</div>
+                    </div>
+                    <div className="rounded-lg bg-slate-50 py-1.5">
+                      <div className="font-mono font-bold text-slate-900">{hexProps.parques_1km}</div>
+                      <div className="text-[10px] text-slate-500">Parques (1 km)</div>
+                    </div>
                   </div>
-                  <div className="rounded-lg bg-slate-50 py-1.5">
-                    <div className="font-mono font-bold text-slate-900">{hexProps.farmacias_1km}</div>
-                    <div className="text-[10px] text-slate-500">Farma (1 km)</div>
-                  </div>
-                  <div className="rounded-lg bg-slate-50 py-1.5">
-                    <div className="font-mono font-bold text-slate-900">{hexProps.parques_1km}</div>
-                    <div className="text-[10px] text-slate-500">Parques (1 km)</div>
+                  {hexProps.parque_dist_m !== undefined && (
+                    <div className="rounded-lg bg-emerald-50/70 px-2 py-1 text-[10.5px] text-emerald-950 ring-1 ring-emerald-100">
+                      Parque más cercano:{" "}
+                      <strong>{hexProps.parque_cercano || "Área verde"}</strong> ·{" "}
+                      {formatMeters(hexProps.parque_dist_m)} ·{" "}
+                      <strong>{(hexProps.parques_ha_1km ?? 0).toFixed(1)} ha</strong> verdes en 1 km
+                    </div>
+                  )}
+                  <div className="grid grid-cols-3 gap-1.5 text-center text-[10.5px]">
+                    <div className="rounded bg-slate-50 py-1">
+                      <div className="font-mono font-bold text-slate-900">{hexProps.ferias_800m ?? 0}</div>
+                      <div className="text-[9.5px] text-slate-500">Ferias (800 m)</div>
+                    </div>
+                    <div className="rounded bg-slate-50 py-1">
+                      <div className="font-mono font-bold text-slate-900">{hexProps.comercios_barrio_800m ?? 0}</div>
+                      <div className="text-[9.5px] text-slate-500">Barrio (800 m)</div>
+                    </div>
+                    <div className="rounded bg-slate-50 py-1">
+                      <div className="font-mono font-bold text-slate-900">{hexProps.deporte_cultura_800m ?? 0}</div>
+                      <div className="text-[9.5px] text-slate-500">Deporte/Cult.</div>
+                    </div>
                   </div>
                 </div>
               ) : selected.kind === "comuna" ? (

@@ -3,6 +3,7 @@ import type {
   GeoJSONCollection,
   HexagonProps,
   Operacion,
+  ProfileSubConfig,
   SavedProfile,
   Tipologia,
   UserProperty,
@@ -74,6 +75,7 @@ interface CloudProfileRow {
   superficie_min_m2: number | string | null;
   solo_en_presupuesto: boolean | null;
   pesos: Record<WeightKey, number>;
+  sub_config?: ProfileSubConfig | null;
   zonas_favoritas: string[] | null;
   created_at: string;
 }
@@ -150,6 +152,7 @@ function rowToSavedProfile(row: CloudProfileRow): SavedProfile {
     superficieM2: Number(row.superficie_min_m2 ?? 65),
     soloEnPresupuesto: Boolean(row.solo_en_presupuesto),
     pesos: row.pesos,
+    subConfig: row.sub_config && Object.keys(row.sub_config).length > 0 ? row.sub_config : undefined,
     zonasFavoritas: Array.isArray(row.zonas_favoritas) ? row.zonas_favoritas : [],
     createdAt: row.created_at,
   };
@@ -166,6 +169,7 @@ function savedProfileToRow(profile: SavedProfile, userId: string) {
     superficie_min_m2: profile.superficieM2,
     solo_en_presupuesto: profile.soloEnPresupuesto,
     pesos: profile.pesos,
+    sub_config: profile.subConfig ?? {},
     zonas_favoritas: profile.zonasFavoritas,
     created_at: profile.createdAt || new Date().toISOString(),
   };

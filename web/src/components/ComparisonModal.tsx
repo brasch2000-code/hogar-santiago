@@ -71,18 +71,10 @@ export function ComparisonModal({
   const winner = sorted[0];
 
   const bestTotal = Math.max(...items.map((x) => x.evaluated.scoreTotal));
-  const bestSeg = Math.max(
-    ...items.map((x) => (x.item.kind === "property" ? x.item.hex.score_seguridad : x.item.props.score_seguridad))
-  );
-  const bestTrans = Math.max(
-    ...items.map((x) => (x.item.kind === "property" ? x.item.hex.score_transporte : x.item.props.score_transporte))
-  );
-  const bestEdu = Math.max(
-    ...items.map((x) => (x.item.kind === "property" ? x.item.hex.score_educacion : x.item.props.score_educacion))
-  );
-  const bestServ = Math.max(
-    ...items.map((x) => (x.item.kind === "property" ? x.item.hex.score_servicios : x.item.props.score_servicios))
-  );
+  const bestSeg = Math.max(...items.map((x) => x.evaluated.metricMap.score_seguridad));
+  const bestTrans = Math.max(...items.map((x) => x.evaluated.metricMap.score_transporte));
+  const bestEdu = Math.max(...items.map((x) => x.evaluated.metricMap.score_educacion));
+  const bestServ = Math.max(...items.map((x) => x.evaluated.metricMap.score_servicios));
 
   const norm = getNormalizedWeights(prefs.pesos);
   const ufClpRef = metadata.precios_referencia.uf_clp_referencia;
@@ -95,16 +87,15 @@ export function ComparisonModal({
       : "grid-cols-1 md:grid-cols-2 lg:grid-cols-3";
 
   const radarSeries = items.map(({ item, evaluated }) => {
-    const env = item.kind === "property" ? item.hex : item.props;
     return {
       label: getCompareItemTitle(item),
       scores: {
         precio: evaluated.scorePrecio,
-        seguridad: env.score_seguridad,
-        transporte: env.score_transporte,
-        educacion: env.score_educacion,
-        salud: env.score_salud,
-        servicios: env.score_servicios,
+        seguridad: evaluated.metricMap.score_seguridad,
+        transporte: evaluated.metricMap.score_transporte,
+        educacion: evaluated.metricMap.score_educacion,
+        salud: evaluated.metricMap.score_salud,
+        servicios: evaluated.metricMap.score_servicios,
       },
     };
   });
@@ -352,18 +343,18 @@ export function ComparisonModal({
                   <td className="bg-slate-50 px-3 py-2 font-semibold text-slate-700">
                     Seguridad (ENUSC + CEAD + STOP)
                   </td>
-                  {items.map(({ item }) => {
+                  {items.map(({ item, evaluated }) => {
                     const e = item.kind === "property" ? item.hex : item.props;
                     const h = item.kind === "comuna" ? null : item.kind === "property" ? item.hex : item.props;
                     return (
                       <td
                         key={item.key}
                         className={`px-3 py-2 ${
-                          e.score_seguridad === bestSeg ? "bg-emerald-50/70" : ""
+                          evaluated.metricMap.score_seguridad === bestSeg ? "bg-emerald-50/70" : ""
                         }`}
                       >
                         <div className="font-mono font-bold text-slate-900">
-                          {e.score_seguridad.toFixed(1)} / 100
+                          {evaluated.metricMap.score_seguridad.toFixed(1)} / 100
                         </div>
                         <div className="text-[10.5px] text-slate-600">
                           ENUSC {metadata.enusc_periodo}:{" "}
@@ -373,6 +364,12 @@ export function ComparisonModal({
                           Homic: {e.homicidios_tasa_100k.toFixed(1)} · Les.G:{" "}
                           {e.lesiones_graves_tasa_100k.toFixed(1)} /100k
                         </div>
+                        {e.portonazos_tasa_100k !== undefined && (
+                          <div className="text-[10px] text-slate-600">
+                            Portonazos: {e.portonazos_tasa_100k.toFixed(1)} · Robo viv.:{" "}
+                            {(e.robo_vivienda_tasa_100k ?? 0).toFixed(1)} /100k
+                          </div>
+                        )}
                         {h ? (
                           <>
                             <div className="mt-0.5 text-[10px] font-medium text-slate-700">
@@ -396,24 +393,36 @@ export function ComparisonModal({
                 </tr>
                 <tr>
                   <td className="bg-slate-50 px-3 py-2 font-semibold text-slate-700">
-                    Transporte (Metro + Comb.)
+                    Transporte Multimodal
                   </td>
-                  {items.map(({ item }) => {
+                  {items.map(({ item, evaluated }) => {
                     if (item.kind === "comuna") {
                       return (
                         <td
                           key={item.key}
                           className={`px-3 py-2 ${
-                            item.props.score_transporte === bestTrans ? "bg-emerald-50/70" : ""
+                            evaluated.metricMap.score_transporte === bestTrans ? "bg-emerald-50/70" : ""
                           }`}
                         >
                           <div className="font-mono font-bold text-slate-900">
-                            {item.props.score_transporte.toFixed(1)} / 100
+                            {evaluated.metricMap.score_transporte.toFixed(1)} / 100
                           </div>
+                          {evaluated.commuteResult && (
+                            <div className="text-[10.5px] font-semibold text-teal-800">
+                              Viaje punta: ~{Math.round(evaluated.commuteResult.minPunta)} min
+                            </div>
+                          )}
                           <div className="text-[10.5px] text-slate-600">
-                            {item.props.estaciones_metro_total} estaciones · mediana{" "}
+                            {item.props.estaciones_metro_total} est. Metro · mediana{" "}
                             {formatMeters(item.props.metro_dist_mediana_m)}
                           </div>
+                          {item.props.auto_min_centro_punta !== undefined && (
+                            <div className="text-[10px] text-slate-500">
+                              Auto punta Centro/Sanh.: {Math.round(item.props.auto_min_centro_punta)}/
+                              {Math.round(item.props.auto_min_sanhattan_punta ?? 0)} min · Ciclovía{" "}
+                              {(item.props.ciclovia_km_prom ?? 0).toFixed(1)} km
+                            </div>
+                          )}
                         </td>
                       );
                     }
@@ -422,22 +431,40 @@ export function ComparisonModal({
                       <td
                         key={item.key}
                         className={`px-3 py-2 ${
-                          h.score_transporte === bestTrans ? "bg-emerald-50/70" : ""
+                          evaluated.metricMap.score_transporte === bestTrans ? "bg-emerald-50/70" : ""
                         }`}
                       >
                         <div className="font-mono font-bold text-slate-900">
-                          {h.score_transporte.toFixed(1)} / 100
+                          {evaluated.metricMap.score_transporte.toFixed(1)} / 100
                         </div>
+                        {evaluated.commuteResult && (
+                          <div className="text-[10.5px] font-semibold text-teal-800">
+                            Viaje punta: ~{Math.round(evaluated.commuteResult.minPunta)} min
+                          </div>
+                        )}
                         <div className="text-[10.5px] text-slate-600">
                           Metro: <strong>{h.metro_cercano}</strong> ({formatMeters(h.metro_dist_m)})
+                          {h.tren_dist_m !== undefined && h.tren_dist_m <= 2000
+                            ? ` · Tren Nos ${formatMeters(h.tren_dist_m)}`
+                            : ""}
                         </div>
-                        <div className="text-[10.5px] text-slate-600">
-                          Comb.: <strong>{h.metro_comb_cercano}</strong> (
-                          {formatMeters(h.metro_comb_dist_m)})
+                        <div className="text-[10px] text-slate-600">
+                          Buses Red punta: <strong>{h.buses_punta_1h_500m ?? 0}/h</strong> · Ciclovías:{" "}
+                          {(h.ciclovia_km_1km ?? 0).toFixed(1)} km
                         </div>
-                        <div className="text-[10px] text-slate-500">
-                          Paraderos 500 m: {h.paraderos_500m}
-                        </div>
+                        {h.auto_min_centro_punta !== undefined && (
+                          <div className="text-[10px] text-slate-500">
+                            Auto punta: {Math.round(h.auto_min_centro_punta)}/
+                            {Math.round(h.auto_min_sanhattan_punta ?? 0)} min (+
+                            {Math.round(h.auto_taco_extra_pct ?? 0)}% taco)
+                          </div>
+                        )}
+                        {h.futuro_estacion_cercana && h.futuro_dist_m !== undefined && h.futuro_dist_m <= 2000 && (
+                          <div className="text-[10px] font-medium text-violet-700">
+                            Futuro: {h.futuro_estacion_cercana} ({h.futuro_linea_cercana},{" "}
+                            {formatMeters(h.futuro_dist_m)})
+                          </div>
+                        )}
                       </td>
                     );
                   })}
@@ -446,17 +473,17 @@ export function ComparisonModal({
                   <td className="bg-slate-50 px-3 py-2 font-semibold text-slate-700">
                     Educación (Calidad + Jardines)
                   </td>
-                  {items.map(({ item }) => {
+                  {items.map(({ item, evaluated }) => {
                     if (item.kind === "comuna") {
                       return (
                         <td
                           key={item.key}
                           className={`px-3 py-2 ${
-                            item.props.score_educacion === bestEdu ? "bg-emerald-50/70" : ""
+                            evaluated.metricMap.score_educacion === bestEdu ? "bg-emerald-50/70" : ""
                           }`}
                         >
                           <div className="font-mono font-bold text-slate-900">
-                            {item.props.score_educacion.toFixed(1)} / 100
+                            {evaluated.metricMap.score_educacion.toFixed(1)} / 100
                           </div>
                           <div className="text-[10px] text-slate-500">
                             Cal: <strong>{item.props.score_calidad_colegios.toFixed(0)}</strong> · Col:{" "}
@@ -481,11 +508,11 @@ export function ComparisonModal({
                       <td
                         key={item.key}
                         className={`px-3 py-2 ${
-                          h.score_educacion === bestEdu ? "bg-emerald-50/70" : ""
+                          evaluated.metricMap.score_educacion === bestEdu ? "bg-emerald-50/70" : ""
                         }`}
                       >
                         <div className="font-mono font-bold text-slate-900">
-                          {h.score_educacion.toFixed(1)} / 100
+                          {evaluated.metricMap.score_educacion.toFixed(1)} / 100
                         </div>
                         <div className="text-[10px] text-slate-500">
                           Cal: <strong>{h.score_calidad_colegios.toFixed(0)}</strong> · Col:{" "}
@@ -512,12 +539,12 @@ export function ComparisonModal({
                   <td className="bg-slate-50 px-3 py-2 font-semibold text-slate-700">
                     Salud (DEIS / MINSAL)
                   </td>
-                  {items.map(({ item }) => {
+                  {items.map(({ item, evaluated }) => {
                     if (item.kind === "comuna") {
                       return (
                         <td key={item.key} className="px-3 py-2">
                           <div className="font-mono font-bold text-slate-900">
-                            {item.props.score_salud.toFixed(1)} / 100
+                            {evaluated.metricMap.score_salud.toFixed(1)} / 100
                           </div>
                           <div className="text-[10.5px] text-slate-600">
                             {item.props.salud_total} centros vigentes
@@ -529,7 +556,7 @@ export function ComparisonModal({
                     return (
                       <td key={item.key} className="px-3 py-2">
                         <div className="font-mono font-bold text-slate-900">
-                          {h.score_salud.toFixed(1)} / 100
+                          {evaluated.metricMap.score_salud.toFixed(1)} / 100
                         </div>
                         <div className="text-[10.5px] text-slate-600">
                           {h.salud_cercano} ({formatMeters(h.salud_dist_m)}) · Urg. 2 km: {h.urgencia_2km}
@@ -540,24 +567,29 @@ export function ComparisonModal({
                 </tr>
                 <tr>
                   <td className="bg-slate-50 px-3 py-2 font-semibold text-slate-700">
-                    Servicios y parques (OSM)
+                    Servicios, Parques y Ambiente
                   </td>
-                  {items.map(({ item }) => {
+                  {items.map(({ item, evaluated }) => {
                     if (item.kind === "comuna") {
                       return (
                         <td
                           key={item.key}
                           className={`px-3 py-2 ${
-                            item.props.score_servicios === bestServ ? "bg-emerald-50/70" : ""
+                            evaluated.metricMap.score_servicios === bestServ ? "bg-emerald-50/70" : ""
                           }`}
                         >
                           <div className="font-mono font-bold text-slate-900">
-                            {item.props.score_servicios.toFixed(1)} / 100
+                            {evaluated.metricMap.score_servicios.toFixed(1)} / 100
                           </div>
                           <div className="text-[10.5px] text-slate-600">
                             Super: {item.props.supermercados_total} · Farma: {item.props.farmacias_total}{" "}
                             · Parq: {item.props.parques_total}
                           </div>
+                          {item.props.aire_mp25_anual !== undefined && (
+                            <div className="text-[10px] text-slate-500">
+                              Aire MP2,5: {item.props.aire_mp25_anual.toFixed(1)} µg/m³ ({item.props.alerta_aire})
+                            </div>
+                          )}
                         </td>
                       );
                     }
@@ -566,15 +598,25 @@ export function ComparisonModal({
                       <td
                         key={item.key}
                         className={`px-3 py-2 ${
-                          h.score_servicios === bestServ ? "bg-emerald-50/70" : ""
+                          evaluated.metricMap.score_servicios === bestServ ? "bg-emerald-50/70" : ""
                         }`}
                       >
                         <div className="font-mono font-bold text-slate-900">
-                          {h.score_servicios.toFixed(1)} / 100
+                          {evaluated.metricMap.score_servicios.toFixed(1)} / 100
                         </div>
                         <div className="text-[10.5px] text-slate-600">
                           Super: {h.supermercados_1km} · Farma: {h.farmacias_1km} · Parq:{" "}
-                          {h.parques_1km} (1 km)
+                          {h.parques_1km} ({(h.parques_ha_1km ?? 0).toFixed(1)} ha)
+                        </div>
+                        {h.parque_dist_m !== undefined && (
+                          <div className="text-[10px] text-emerald-800">
+                            Parque a {formatMeters(h.parque_dist_m)} · Ferias {h.ferias_800m ?? 0} · Barrio{" "}
+                            {h.comercios_barrio_800m ?? 0}
+                          </div>
+                        )}
+                        <div className="text-[9.5px] text-slate-500">
+                          Ruido: {h.alerta_ruido ?? "—"} · Aire: {h.alerta_aire ?? "—"}
+                          {h.alerta_falla_san_ramon ? " · Falla San Ramón" : ""}
                         </div>
                       </td>
                     );
@@ -618,15 +660,14 @@ export function ComparisonModal({
                   <tbody className="divide-y divide-slate-100">
                     {WEIGHT_KEYS.map((key) => {
                       const pctW = Math.round(norm[key] * 100);
-                      const vals = items.map(({ item, evaluated }) => {
-                        const env = item.kind === "property" ? item.hex : item.props;
+                      const vals = items.map(({ evaluated }) => {
                         const map = {
                           precio: evaluated.scorePrecio,
-                          seguridad: env.score_seguridad,
-                          transporte: env.score_transporte,
-                          educacion: env.score_educacion,
-                          salud: env.score_salud,
-                          servicios: env.score_servicios,
+                          seguridad: evaluated.metricMap.score_seguridad,
+                          transporte: evaluated.metricMap.score_transporte,
+                          educacion: evaluated.metricMap.score_educacion,
+                          salud: evaluated.metricMap.score_salud,
+                          servicios: evaluated.metricMap.score_servicios,
                         };
                         return map[key];
                       });

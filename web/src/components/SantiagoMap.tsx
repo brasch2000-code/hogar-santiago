@@ -54,6 +54,7 @@ interface SantiagoMapProps {
   selected: SelectedZone | null;
   focusTarget: FocusTarget | null;
   userProperties: UserProperty[];
+  commuteDestinations?: Array<{ id: string; label: string; lon: number; lat: number; modo: "tp" | "auto" }>;
   pickMode: boolean;
   pickedCoords: { lon: number; lat: number } | null;
   onMapPick: (lon: number, lat: number) => void;
@@ -100,6 +101,7 @@ export function SantiagoMap({
   selected,
   focusTarget,
   userProperties,
+  commuteDestinations = [],
   pickMode,
   pickedCoords,
   onMapPick,
@@ -182,6 +184,21 @@ export function SantiagoMap({
     map.addSource("pois-metro", {
       type: "geojson",
       data: ds.metro as unknown as GeoJSON.FeatureCollection,
+    });
+
+    map.addSource("pois-transporte-extra", {
+      type: "geojson",
+      data: ds.transporteExtra as unknown as GeoJSON.FeatureCollection,
+    });
+
+    map.addSource("pois-ciclovias", {
+      type: "geojson",
+      data: ds.ciclovias as unknown as GeoJSON.FeatureCollection,
+    });
+
+    map.addSource("commute-destinations", {
+      type: "geojson",
+      data: { type: "FeatureCollection", features: [] },
     });
 
     map.addSource("pois-salud", {
@@ -594,6 +611,88 @@ export function SantiagoMap({
       },
     });
 
+    // Ciclovías OSM (LineString)
+    map.addLayer({
+      id: "pois-ciclovias-line",
+      type: "line",
+      source: "pois-ciclovias",
+      layout: { visibility: "none", "line-join": "round", "line-cap": "round" },
+      paint: {
+        "line-color": "#0891b2",
+        "line-width": ["interpolate", ["linear"], ["zoom"], 10, 1.3, 14, 2.8],
+        "line-opacity": 0.85,
+      },
+    });
+
+    // Transporte extra: EFE Tren Nos (operativo) + Futuro Metro/EFE
+    map.addLayer({
+      id: "pois-transporte-futuro",
+      type: "circle",
+      source: "pois-transporte-extra",
+      filter: ["==", ["get", "categoria"], "transporte_futuro"],
+      layout: { visibility: "none" },
+      paint: {
+        "circle-radius": ["interpolate", ["linear"], ["zoom"], 10, 3.0, 14, 5.2],
+        "circle-color": "#ffffff",
+        "circle-stroke-color": "#7c3aed",
+        "circle-stroke-width": 2.0,
+        "circle-opacity": 0.92,
+      },
+    });
+    map.addLayer({
+      id: "pois-tren-efe",
+      type: "circle",
+      source: "pois-transporte-extra",
+      filter: ["==", ["get", "categoria"], "tren_efe"],
+      layout: { visibility: "none" },
+      paint: {
+        "circle-radius": ["interpolate", ["linear"], ["zoom"], 10, 4.0, 14, 6.5],
+        "circle-color": "#7c3aed",
+        "circle-stroke-color": "#ffffff",
+        "circle-stroke-width": 1.6,
+      },
+    });
+
+    // Destinos laborales / estudio ("Mi trabajo")
+    map.addLayer({
+      id: "commute-destinations-halo",
+      type: "circle",
+      source: "commute-destinations",
+      paint: {
+        "circle-radius": 13,
+        "circle-color": "rgba(15, 118, 110, 0.22)",
+        "circle-stroke-color": "#0f766e",
+        "circle-stroke-width": 1.6,
+      },
+    });
+    map.addLayer({
+      id: "commute-destinations-pin",
+      type: "circle",
+      source: "commute-destinations",
+      paint: {
+        "circle-radius": 7,
+        "circle-color": "#0f766e",
+        "circle-stroke-color": "#ffffff",
+        "circle-stroke-width": 2.2,
+      },
+    });
+    map.addLayer({
+      id: "commute-destinations-label",
+      type: "symbol",
+      source: "commute-destinations",
+      layout: {
+        "text-field": ["get", "label"],
+        "text-size": 10.5,
+        "text-offset": [0, -1.3],
+        "text-anchor": "bottom",
+      },
+      paint: {
+        "text-color": "#115e59",
+        "text-halo-color": "rgba(255,255,255,0.96)",
+        "text-halo-width": 1.8,
+      },
+    });
+
     // Pick-mode preview marker
     map.addLayer({
       id: "pick-preview-pin",
@@ -757,6 +856,24 @@ export function SantiagoMap({
         (p) => [`Metro ${String(p.nombre)}`, `Combinación ${String(p.lineas_comb || "")}`],
       ],
       ["pois-metro-regular", (p) => [`Metro ${String(p.nombre)}`, "Estación de 1 línea"]],
+      [
+        "pois-tren-efe",
+        (p) => [
+          `EFE Tren Nos · ${String(p.nombre)}`,
+          p.es_combinacion ? `Combinación ${String(p.lineas_comb || "")}` : "Operativo con tarjeta bip!",
+        ],
+      ],
+      [
+        "pois-transporte-futuro",
+        (p) => [
+          `${String(p.nombre)} (Proyecto futuro)`,
+          `${String(p.linea || "")} · ${String(p.estado || "")} (${String(p.horizonte || "")})`,
+        ],
+      ],
+      [
+        "pois-ciclovias-line",
+        (p) => [String(p.nombre || "Ciclovía"), p.superficie ? `Superficie: ${String(p.superficie)}` : "Red ciclovía OSM"],
+      ],
       [
         "pois-salud-circle",
         (p) => [String(p.nombre), String(p.subcategoria || p.categoria || "Salud")],
@@ -927,7 +1044,7 @@ export function SantiagoMap({
         { source: "comunas", id: cod },
         {
           metricValue: ev.metricMap[heatmapMetric],
-          dimmed: prefs.soloEnPresupuesto && !ev.calzaPresupuesto,
+          dimmed: (prefs.soloEnPresupuesto && !ev.calzaPresupuesto) || !ev.cumpleMaxMinutos,
           selected: selected?.kind === "comuna" && selected.id === cod,
         }
       );
@@ -938,7 +1055,7 @@ export function SantiagoMap({
         { source: "hexagons", id: hid },
         {
           metricValue: ev.metricMap[heatmapMetric],
-          dimmed: prefs.soloEnPresupuesto && !ev.calzaPresupuesto,
+          dimmed: (prefs.soloEnPresupuesto && !ev.calzaPresupuesto) || !ev.cumpleMaxMinutos,
           selected:
             (selected?.kind === "micro" && selected.id === hid) ||
             (selected?.kind === "property" && selected.hex.hex_id === hid),
@@ -957,6 +1074,10 @@ export function SantiagoMap({
     map.setLayoutProperty("pois-metro-comb", "visibility", metroVis);
     map.setLayoutProperty("pois-metro-comb-halo", "visibility", metroVis);
     map.setLayoutProperty("pois-metro-comb-label", "visibility", metroVis);
+    const futVis = layers.transporteFuturo ? "visible" : "none";
+    map.setLayoutProperty("pois-tren-efe", "visibility", futVis);
+    map.setLayoutProperty("pois-transporte-futuro", "visibility", futVis);
+    map.setLayoutProperty("pois-ciclovias-line", "visibility", layers.ciclovias ? "visible" : "none");
     map.setLayoutProperty("pois-salud-circle", "visibility", layers.salud ? "visible" : "none");
     map.setLayoutProperty("pois-educacion-circle", "visibility", layers.educacion ? "visible" : "none");
     map.setLayoutProperty("pois-parvularia-circle", "visibility", layers.parvularia ? "visible" : "none");
@@ -1010,6 +1131,20 @@ export function SantiagoMap({
     }));
     src.setData({ type: "FeatureCollection", features });
   }, [mapReady, userProperties]);
+
+  // Sync work/study commute destination pins
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    const src = map.getSource("commute-destinations") as GeoJSONSource | undefined;
+    if (!src) return;
+    const features: GeoJSON.Feature[] = commuteDestinations.map((d) => ({
+      type: "Feature",
+      properties: { id: d.id, label: `📍 ${d.label} (${d.modo === "tp" ? "TP" : "Auto"})` },
+      geometry: { type: "Point", coordinates: [d.lon, d.lat] },
+    }));
+    src.setData({ type: "FeatureCollection", features });
+  }, [mapReady, commuteDestinations]);
 
   // Sync pick mode cursor and preview pin
   useEffect(() => {

@@ -290,16 +290,15 @@ export async function generateComparisonPdf(params: {
 
   const radarDataUrl = drawRadarCanvasDataUrl(
     items.map(({ item, evaluated }) => {
-      const env = item.kind === "property" ? item.hex : item.props;
       return {
         label: pdfSafe(getCompareItemTitle(item)),
         scores: {
           precio: evaluated.scorePrecio,
-          seguridad: env.score_seguridad,
-          transporte: env.score_transporte,
-          educacion: env.score_educacion,
-          salud: env.score_salud,
-          servicios: env.score_servicios,
+          seguridad: evaluated.metricMap.score_seguridad,
+          transporte: evaluated.metricMap.score_transporte,
+          educacion: evaluated.metricMap.score_educacion,
+          salud: evaluated.metricMap.score_salud,
+          servicios: evaluated.metricMap.score_servicios,
         },
       };
     })
@@ -317,15 +316,14 @@ export async function generateComparisonPdf(params: {
   const weightBestFlags: boolean[][] = [];
   const weightRows: RowInput[] = WEIGHT_KEYS.map((key) => {
     const pctW = Math.round(norm[key] * 100);
-    const vals = items.map(({ item, evaluated }) => {
-      const env = item.kind === "property" ? item.hex : item.props;
+    const vals = items.map(({ evaluated }) => {
       const scoreMap = {
         precio: evaluated.scorePrecio,
-        seguridad: env.score_seguridad,
-        transporte: env.score_transporte,
-        educacion: env.score_educacion,
-        salud: env.score_salud,
-        servicios: env.score_servicios,
+        seguridad: evaluated.metricMap.score_seguridad,
+        transporte: evaluated.metricMap.score_transporte,
+        educacion: evaluated.metricMap.score_educacion,
+        salud: evaluated.metricMap.score_salud,
+        servicios: evaluated.metricMap.score_servicios,
       };
       return scoreMap[key];
     });
@@ -526,8 +524,10 @@ export async function generateComparisonPdf(params: {
       pdfSafe(`ENUSC ${metadata.enusc_periodo} y CEAD ${metadata.cead_periodo}`),
       ...items.map(({ item }) => {
         const e = item.kind === "property" ? item.hex : item.props;
+        const portTxt = e.portonazos_tasa_100k !== undefined ? e.portonazos_tasa_100k.toFixed(1) : "-";
+        const vivTxt = e.robo_vivienda_tasa_100k !== undefined ? e.robo_vivienda_tasa_100k.toFixed(1) : "-";
         return pdfSafe(
-          `Hog. victimizados: ${e.enusc_vhdv_pct.toFixed(2).replace(".", ",")}% (${e.score_enusc.toFixed(0)} pts, 65%)\nHomic.: ${e.homicidios_tasa_100k.toFixed(1)} · Les.G.: ${e.lesiones_graves_tasa_100k.toFixed(1)} /100k (${e.score_gravedad_cead.toFixed(0)} pts, 35%)\nDMCS ref.: ${e.dmcs_tasa_100k.toLocaleString("es-CL", { maximumFractionDigits: 1 })} /100k`
+          `Hog. victimizados: ${e.enusc_vhdv_pct.toFixed(2).replace(".", ",")}% (${e.score_enusc.toFixed(0)} pts)\nHomic.: ${e.homicidios_tasa_100k.toFixed(1)} · Les.G.: ${e.lesiones_graves_tasa_100k.toFixed(1)} /100k\nPortonazos: ${portTxt} · Robo viv.: ${vivTxt} /100k`
         );
       }),
     ],
@@ -611,48 +611,51 @@ export async function generateComparisonPdf(params: {
       }),
     ],
 
-    groupRow("D. TRANSPORTE, SALUD Y SERVICIOS"),
+    groupRow("D. TRANSPORTE MULTIMODAL, SALUD, SERVICIOS Y AMBIENTE"),
     [
-      "Transporte (Metro + Red)",
-      ...items.map(({ item }) => {
+      "Transporte Multimodal",
+      ...items.map(({ item, evaluated }) => {
+        const commuteTxt = evaluated.commuteResult
+          ? `\nViaje punta: ~${Math.round(evaluated.commuteResult.minPunta)} min`
+          : "";
         if (item.kind === "comuna") {
           const c = item.props;
           return pdfSafe(
-            `${c.score_transporte.toFixed(1)}/100\n${c.estaciones_metro_total} estaciones · mediana ${formatMeters(c.metro_dist_mediana_m)}`
+            `${evaluated.metricMap.score_transporte.toFixed(1)}/100${commuteTxt}\n${c.estaciones_metro_total} est. Metro · mediana ${formatMeters(c.metro_dist_mediana_m)}\nAuto punta Centro/Sanh.: ${Math.round(c.auto_min_centro_punta ?? 0)}/${Math.round(c.auto_min_sanhattan_punta ?? 0)} min · Ciclovia ${(c.ciclovia_km_prom ?? 0).toFixed(1)} km`
           );
         }
         const h = item.kind === "property" ? item.hex : item.props;
         return pdfSafe(
-          `${h.score_transporte.toFixed(1)}/100\nMetro: ${h.metro_cercano} (${formatMeters(h.metro_dist_m)})${h.metro_cercano_comb ? " [Comb.]" : ""}\nComb.: ${h.metro_comb_cercano} (${formatMeters(h.metro_comb_dist_m)})\nEst. 1 km: ${h.metro_1km} (${h.metro_comb_1km} comb.) · Paraderos 500 m: ${h.paraderos_500m}`
+          `${evaluated.metricMap.score_transporte.toFixed(1)}/100${commuteTxt}\nMetro: ${h.metro_cercano} (${formatMeters(h.metro_dist_m)})${h.metro_cercano_comb ? " [Comb.]" : ""}\nTren Nos: ${h.tren_cercano ?? "-"} (${formatMeters(h.tren_dist_m ?? 0)}) · Buses Red punta: ${h.buses_punta_1h_500m ?? 0}/h\nAuto punta Centro/Sanh.: ${Math.round(h.auto_min_centro_punta ?? 0)}/${Math.round(h.auto_min_sanhattan_punta ?? 0)} min (+${Math.round(h.auto_taco_extra_pct ?? 0)}% taco)\nCiclovias: ${(h.ciclovia_km_1km ?? 0).toFixed(1)} km (1 km) · Futuro: ${h.futuro_estacion_cercana ?? "-"} (${h.futuro_linea_cercana ?? ""}, ${formatMeters(h.futuro_dist_m ?? 0)})`
         );
       }),
     ],
     [
       "Salud (DEIS / MINSAL)",
-      ...items.map(({ item }) => {
+      ...items.map(({ item, evaluated }) => {
         if (item.kind === "comuna") {
           return pdfSafe(
-            `${item.props.score_salud.toFixed(1)}/100\n${item.props.salud_total} establecimientos vigentes`
+            `${evaluated.metricMap.score_salud.toFixed(1)}/100\n${item.props.salud_total} establecimientos vigentes`
           );
         }
         const h = item.kind === "property" ? item.hex : item.props;
         return pdfSafe(
-          `${h.score_salud.toFixed(1)}/100\nMás cercano: ${h.salud_cercano} (${formatMeters(h.salud_dist_m)})\n${h.salud_1500m} centros en 1,5 km · ${h.urgencia_2km} urg./hosp. en 2 km`
+          `${evaluated.metricMap.score_salud.toFixed(1)}/100\nMás cercano: ${h.salud_cercano} (${formatMeters(h.salud_dist_m)})\n${h.salud_1500m} centros en 1,5 km · ${h.urgencia_2km} urg./hosp. en 2 km`
         );
       }),
     ],
     [
-      "Servicios y parques (OSM)",
-      ...items.map(({ item }) => {
+      "Servicios, parques y ambiente",
+      ...items.map(({ item, evaluated }) => {
         if (item.kind === "comuna") {
           const c = item.props;
           return pdfSafe(
-            `${c.score_servicios.toFixed(1)}/100\nSuper: ${c.supermercados_total} · Farma: ${c.farmacias_total} · Parques: ${c.parques_total}`
+            `${evaluated.metricMap.score_servicios.toFixed(1)}/100\nSuper: ${c.supermercados_total} · Farma: ${c.farmacias_total} · Parques: ${c.parques_total}\nAire MP2,5: ${(c.aire_mp25_anual ?? 0).toFixed(1)} ug/m3 (${c.alerta_aire ?? "-"})`
           );
         }
         const h = item.kind === "property" ? item.hex : item.props;
         return pdfSafe(
-          `${h.score_servicios.toFixed(1)}/100 (radio 1 km)\nSuper: ${h.supermercados_1km} · Farma: ${h.farmacias_1km} · Parques: ${h.parques_1km}`
+          `${evaluated.metricMap.score_servicios.toFixed(1)}/100 (radio 1 km)\nSuper: ${h.supermercados_1km} · Farma: ${h.farmacias_1km} · Parques: ${h.parques_1km} (${(h.parques_ha_1km ?? 0).toFixed(1)} ha, dist. ${formatMeters(h.parque_dist_m ?? 0)})\nBarrio (800 m): ${h.ferias_800m ?? 0} ferias · ${h.comercios_barrio_800m ?? 0} comercios · ${h.deporte_cultura_800m ?? 0} deporte\nRuido: ${h.alerta_ruido ?? "-"} · Aire: ${h.alerta_aire ?? "-"}${h.alerta_falla_san_ramon ? " · Falla San Ramon (<600 m)" : ""}`
         );
       }),
     ]
@@ -761,7 +764,7 @@ export async function generateComparisonPdf(params: {
       `• Seguridad: ancla comunal 65% ENUSC ${metadata.enusc_periodo} SAE (INE) + 35% gravedad CEAD ${metadata.cead_periodo}. A escala micro, modulación intra-comunal +/-15 pts según Carabineros S.T.O.P. (${metadata.stop_periodo}: robos c/violencia, lesiones y robos c/fuerza; hurtos solo ref.) y asignación de Cuadrante/Comisaría (IDE Chile).`
     ),
     pdfSafe(
-      "• Transporte: OpenStreetMap - 45% distancia al Metro más cercano, 25% distancia a las 17 estaciones de combinación, 10% densidad en 1 km (doble peso a combinación) y 20% paraderos Red en 500 m."
+      "• Transporte v2 Multimodal: 42% Metro L1-L6 + EFE Tren Nos, 23% frecuencia real de buses Red en hora punta (GTFS DTPM 07:30-08:30), 18% tiempos en auto/autopistas/taco sobre grafo vial OSM, 10% red de ciclovias y 7% proyectos futuros (Metro L7/Ext.L6/L8/L9, Tren Melipilla y Tren Batuco), ajustable por sub-criterios."
     ),
     pdfSafe(
       `• Educación: 80% colegios (80% calidad académica PAES ${metadata.paes_periodo} + SNED/SIMCE ${metadata.sned_periodo} sobre ${metadata.counts.colegios_evaluados} colegios K-12 evaluados, 20% acceso en 2 km) + 20% jardines infantiles y salas cuna (${metadata.counts.jardines_infantiles} jardines, ${metadata.counts.salas_cuna} con sala cuna).`
