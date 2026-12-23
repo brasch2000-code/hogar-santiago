@@ -1,0 +1,8 @@
+pipeline/data/raw/
+pipeline/.env
+pipeline/.venv/
+web/node_modules/
+web/.next/
+web/.env.local
+web/public/data/
+web/public/maplibre-gl-worker.mjs

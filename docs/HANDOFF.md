@@ -19,7 +19,8 @@ Documento de traspaso autocontenido para continuar el desarrollo en una nueva co
 * `a7a26f7` — **Calibración micro de precios con Áreas Homogéneas del SII (Reavalúo No Agrícola 2026)**: factores diferenciados **Depto** `[0,75; 1,32]` vs. **Casa** `[0,65; 1,48]` + auditoría de precios comunales 2025–2026.
 * `75ccf9e` — **Fase 4:** Supabase `hogar-santiago` (`odayutltdbnmvbucwklo`, `sa-east-1`), esquema PostGIS/RLS/RPC (`init_postgis_schema`), `04_load_supabase.py`, Auth opcional y sincronización nube/local en `web/`.
 * `77cf6b6` — Auto-carga de `pipeline/.env` en `04_load_supabase.py` e instalación de `psycopg 3.3.10`.
-* *(este commit)* — **Fase 4 verificada:** carga completa de los **25 lotes SQL** en PostGIS (`37` comunas, `2.533` hexágonos, `2.570` `zone_prices`, `8.530` `pois`), RPC espacial y asesores de seguridad verificados.
+* `d4f7ef7` — **Fase 4 verificada:** carga completa de los **25 lotes SQL** en PostGIS (`37` comunas, `2.533` hexágonos, `2.570` `zone_prices`, `8.530` `pois`), RPC espacial y asesores de seguridad verificados.
+* *(este commit)* — **Preparación para deploy en Vercel vía GitHub:** `web/vercel.json` (headers `Cache-Control` CDN para `/data/*` y `/maplibre-gl-worker.mjs`), `.vercelignore`, `web/scripts/sync-data.mjs` resiliente si `pipeline/data/processed/` no está presente, rama `main` y remoto `origin` (`https://github.com/brasch2000-code/hogar-santiago.git`).
 
 **Últimas verificaciones:**
 * Carga PostGIS (`04_load_supabase.py --mode db`) → `Carga completa (25 archivos aplicados).`
@@ -184,7 +185,7 @@ d:\Hogar\
 2. **Esquema + RLS + RPC aplicados:** `pipeline/sql/001_postgis_schema.sql` aplicado como migración `init_postgis_schema` (`6` tablas con RLS habilitado y `get_advisors(security)` limpio).
 3. **Datos PostGIS cargados y verificados:** `25` lotes SQL aplicados vía `04_load_supabase.py --mode db` → `37` comunas, `2.533` hexágonos, `2.570` `zone_prices`, `8.530` `pois` y RPC `public.find_nearest_hexagon(-70.6095, -33.4216)` operativo (`hx_13123_1824`, Providencia / Metro Los Leones).
 4. **Web integrada con fallback local:** `AuthModal`, `PreferencesPanel` (Mis perfiles guardados), `HogarExplorer` (sync automático al iniciar sesión) y `cloudStorage.ts` listos.
-5. **Siguiente paso opcional:** Probar la app localmente (`npm run dev` en `d:\Hogar\web`) verificando login/registro + sincronización nube, o desplegar `d:\Hogar\web` en **Vercel** configurando `NEXT_PUBLIC_SUPABASE_URL` y `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`.
+5. **Deploy en Vercel (en curso):** plugin **Vercel** instalado y conectado al equipo `brasch2000-codes-projects` (GitHub `brasch2000-code`). Falta crear el repo vacío `hogar-santiago` en GitHub, hacer `git push -u origin main`, crear el proyecto en Vercel (`rootDirectory: "web"`, `sourceFilesOutsideRootDirectory: true`, env vars `NEXT_PUBLIC_SUPABASE_URL` y `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`) y verificar el deploy en vivo.
 
 ### C. Pulidos menores opcionales detectados en QA
 * En viewport apilado (`< 1024px`), la barra inferior `Comparar (N)` puede rozar el borde izquierdo de la leyenda (`bottom-8 right-12`): si el usuario lo nota, ajustar `bottom-20` o compactar la leyenda en pantallas `< 1024px`.
