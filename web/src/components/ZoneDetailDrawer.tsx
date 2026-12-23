@@ -800,13 +800,13 @@ export function ZoneDetailDrawer({
               </div>
               <div className="mb-2 flex flex-wrap gap-1.5 text-[10px] font-medium text-slate-600">
                 <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-indigo-800">
-                  Colegios (80%): <strong>{p.score_colegios.toFixed(0)}</strong>
+                  Colegios (75%): <strong>{p.score_colegios.toFixed(0)}</strong>
                 </span>
                 <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-emerald-800">
-                  Calidad: <strong>{p.score_calidad_colegios.toFixed(0)}</strong>
+                  Calidad (60%): <strong>{p.score_calidad_colegios.toFixed(0)}</strong>
                 </span>
                 <span className="rounded bg-pink-50 px-1.5 py-0.5 text-pink-800">
-                  Jardines/SC (20%): <strong>{p.score_parvularia.toFixed(0)}</strong>
+                  Jardines/SC (25%): <strong>{p.score_parvularia.toFixed(0)}</strong>
                 </span>
               </div>
               <div className="mb-2 grid grid-cols-2 gap-1.5 text-xs">
@@ -817,7 +817,7 @@ export function ZoneDetailDrawer({
                     <span className="text-[10px] font-normal text-slate-400">/100</span>
                   </div>
                   <div className="text-[10px] text-slate-400">
-                    Acceso: {p.score_acceso_colegios.toFixed(0)} pts (20%)
+                    Acceso: {p.score_acceso_colegios.toFixed(0)} pts (15%)
                   </div>
                 </div>
                 <div className="rounded-lg bg-slate-50 p-2">

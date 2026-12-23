@@ -23,13 +23,17 @@ Documento de traspaso autocontenido para continuar el desarrollo en una nueva co
 * `c53ba28` — **Preparación para deploy en Vercel vía GitHub:** `web/vercel.json`, `.vercelignore`, `web/scripts/sync-data.mjs` resiliente, rama `main` y remoto `origin` (`https://github.com/brasch2000-code/hogar-santiago.git`).
 * `5121b64` — **Deploy en producción en Vercel verificado:** publicado en **`https://hogar-santiago.vercel.app`** (`prj_FmZphsCJyW5qINShziFCq7fHaUWj`, equipo `brasch2000-codes-projects`, repo `brasch2000-code/hogar-santiago` rama `main`).
 * *(previo)* — Edición de propiedades Pieza B, comparador enriquecido y PDF ejecutivo rediseñado.
-* *(este commit)* — **Hogar Santiago v2 — Auditoría, Transporte Multimodal, Submenús, Commute Offline y 2C:**
+* `7301ad0` — **Hogar Santiago v2 — Auditoría, Transporte Multimodal, Submenús, Commute Offline y 2C:**
   * **Bugs 1–4 corregidos:** DEIS sin dentales puros (`SAPU Dental Valledor Tres`, `Centro Dental REDSalud La Dehesa`), laboratorios, diálisis, Gendarmería, FF.AA. ni virtuales (manteniendo `Centro Médico y Dental` reales) + split Público/Privado; SII fallback `2022→2026` con ratio empírico `×1.3403` (`n=145`); centroides comunales urbanos (`<= 0 m` del hexágono habitado más cercano); estación EFE `Alameda` movida desde Metro (`126` est., `17` comb.) a **EFE Tren Nos** (`10` est.).
   * **Máscara de hexágonos habitados:** `1.696` hexágonos retenidos (desde `2.982`), eliminando zonas despobladas/cerros/aeropuerto SCL; todas las 37 comunas mantienen `>= 13` hexágonos.
   * **Parques poligonales y Parvularia ampliada:** `1.100` entidades fusionadas (`>= 1.500 m²`, `0 m` por pertenencia/borde + hectáreas verdes en `1 km`); `3.336` jardines/Pre-K/K (`769` con Sala Cuna) integrando `ENS=10` de colegios MINEDUC + OSM.
   * **Transporte Multimodal + Grafo Offline:** GTFS DTPM (`frequencies.txt`, `07:30–08:30`, `12.090` paraderos activos), grafo vial OSM (`6.070` nodos / `12.995` aristas dirigidas), ciclovías (`2.210` tramos, `702,5 km`), `69` estaciones futuras (L7/Ext.L6/L8/L9/Melitrén/Batuco) y `commute_graph.json` (`550,5 KB`) con Dijkstra inverso `< 10 ms` en `web/src/lib/commute.ts`.
   * **UI v2:** submenús desplegables `▾ Ajustar detalle` bajo los 6 sliders (Gastos Comunes + Simulador Hipotecario, sub-pesos Seguridad/Transporte/Educación/Salud FONASA-Clínicas/Servicios+Vida de Barrio), widget opcional *"Mi trabajo / estudio"* (hasta 2 destinos, `TP`/`Auto`, pick en mapa), capas **Tren Nos + Futuro** y **Ciclovías**, **Sellos Ambientales** (SINCA MP2,5, ruido, Falla San Ramón), tarjeta contextual **Inversión y Plusvalía** en modo Compra y contrato **Live Traffic** deshabilitado en modo `$0` (`web/src/lib/liveTraffic.ts`).
   * **Supabase recargado y limpio:** migración `002_multimodal_and_subscores.sql` aplicada, `04_load_supabase.py` actualizado con `05_cleanup_stale.sql` (`23` lotes aplicados).
+* *(este commit)* — **Fix hidratación (`__next_metadata_boundary__`) y pulidos pre-deploy v2:**
+  * `web/src/app/layout.tsx`: `suppressHydrationWarning` en `<html>`/`<body>` + `<Script id="hydration-guard" strategy="beforeInteractive">` que reubica al final de `<body>` cualquier `<div style="display: contents">` inyectado por extensiones antes del `<div hidden>` de Next.js.
+  * `web/src/components/SantiagoMap.tsx`: reemplaza emoji `📍` en `commute-destinations` por `[Destino]` (evita `404` de glifos PBF `128000-128255.pbf` en CARTO).
+  * `web/src/components/ZoneDetailDrawer.tsx`: actualiza etiquetas de Educación (`Colegios 75%`, `Calidad 60%`, `Jardines/SC 25%`, `Acceso 15%`) para coincidir con la fórmula v2.
 
 **Últimas verificaciones (v2):**
 * `python d:\Hogar\pipeline\src\02_build_datasets.py` → `exit code 0` (`1.696` hexágonos habitados, `hexagons_gran_santiago.geojson = 5,55 MB`, `commute_graph.json = 550,5 KB`).
@@ -38,7 +42,7 @@ Documento de traspaso autocontenido para continuar el desarrollo en una nueva co
 * Conteos Supabase verificados (`odayutltdbnmvbucwklo`): `comunas=37`, `hexagons=1696`, `zone_prices=1733` (`37` + `1696`), `pois_metro=126`, `pois_tren_efe=10`, `pois_transporte_futuro=69`, `pois_cesfam_consultorio=469`, `pois_hospital_clinica=108`, `pois_urgencia_sapu_sar=103`, `pois_colegio=2705`, `pois_parvularia=3336`, `pois_supermercado=508`, `pois_farmacia=1224`, `pois_parque=1100`.
 * `get_advisors(security)` → `lints: []`.
 * `Set-Location 'd:\Hogar\web' ; npm run build` → `exit code 0`, `sync-data` copió `11` archivos -> `public/data/`, `Compiled successfully in 3.8s`, `Finished TypeScript in 6.5s`.
-* *Nota deploy:* Vercel (`https://hogar-santiago.vercel.app`) aún apunta al último `git push origin main` previo; este commit v2 queda guardado localmente (no se ejecutó `git push`).
+* *Deploy:* se ejecuta `git push origin main` para publicar v2 + fix de hidratación en `https://hogar-santiago.vercel.app`.
 
 ---
 
@@ -179,6 +183,9 @@ d:\Hogar\
 13. **Filtro DEIS Dental:** No excluir `"dental"` a ciegas en el nombre porque `19` centros reales de atención médica son `"Centro Médico y Dental"` (MegaSalud, RedSalud, Arauco Salud). Excluir solo `"dental"` en `tipo_norm`, `"sapu dental"` o `"dental"` sin `"medico"` en el nombre.
 14. **Limpieza idempotente en Supabase tras reducir hexágonos/POIs:** `04_load_supabase.py` genera `05_cleanup_stale.sql` (`DELETE ... WHERE NOT (id = ANY(...))`) para eliminar hexágonos despoblados y POIs excluidos de cargas anteriores. `user_properties.hex_id` tiene `ON DELETE SET NULL` y el frontend hace fallback con `findNearestHexagon`.
 15. **PowerShell 5.1 + Python inline:** Para scripts Python multilínea en PowerShell, usar here-strings con comilla simple (`@' ... '@ | python -`) en lugar de `-c "..."`.
+16. **Next.js 16.5.3 `__next_metadata_boundary__` vs extensiones de navegador + glifos PBF CARTO:**
+    * Extensiones o webviews que insertan `<div style="display: contents">` al inicio de `document.body` antes de `hydrateRoot` rompen el matching de `<div hidden>` (`__next_metadata_boundary__`). Se resuelve con `<Script id="hydration-guard" strategy="beforeInteractive">` en `web/src/app/layout.tsx` (mueve esos nodos al final de `body`, donde React `HostSingleton` los ignora) + `suppressHydrationWarning` en `<html>`/`<body>`.
+    * Los tiles de glifos PBF de CARTO Positron devuelven `404` para rangos emoji (`U+1F4CD` / `128000-128255.pbf`); usar etiquetas de texto plano (ej. `[Destino]`).
 
 ---
 

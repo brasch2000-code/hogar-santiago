@@ -1140,7 +1140,7 @@ export function SantiagoMap({
     if (!src) return;
     const features: GeoJSON.Feature[] = commuteDestinations.map((d) => ({
       type: "Feature",
-      properties: { id: d.id, label: `📍 ${d.label} (${d.modo === "tp" ? "TP" : "Auto"})` },
+      properties: { id: d.id, label: `[Destino] ${d.label} (${d.modo === "tp" ? "TP" : "Auto"})` },
       geometry: { type: "Point", coordinates: [d.lon, d.lat] },
     }));
     src.setData({ type: "FeatureCollection", features });
