@@ -1,11 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Plus,
   MapPin,
   Search,
   Trash2,
+  Pencil,
   Scale,
   Check,
   Sparkles,
@@ -43,10 +44,14 @@ interface PropertiesPanelProps {
   compareFull: boolean;
   pickMode: boolean;
   pickedCoords: { lon: number; lat: number } | null;
+  editingProperty: UserProperty | null;
   isCloudSynced?: boolean;
   onSetPickMode: (active: boolean) => void;
   onSetPickedCoords: (coords: { lon: number; lat: number } | null) => void;
   onAddProperty: (prop: UserProperty) => void;
+  onUpdateProperty: (prop: UserProperty) => void;
+  onStartEditProperty: (prop: UserProperty) => void;
+  onCancelEditProperty: () => void;
   onLoadSamples: (samples: UserProperty[]) => void;
   onDeleteProperty: (id: string) => void;
   onSelectProperty: (prop: UserProperty) => void;
@@ -63,10 +68,14 @@ export function PropertiesPanel({
   compareFull,
   pickMode,
   pickedCoords,
+  editingProperty,
   isCloudSynced = false,
   onSetPickMode,
   onSetPickedCoords,
   onAddProperty,
+  onUpdateProperty,
+  onStartEditProperty,
+  onCancelEditProperty,
   onLoadSamples,
   onDeleteProperty,
   onSelectProperty,
@@ -86,11 +95,28 @@ export function PropertiesPanel({
   const [geocoding, setGeocoding] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!editingProperty) return;
+    setTitulo(editingProperty.titulo);
+    setDireccion(editingProperty.direccion);
+    setOperacion(editingProperty.operacion);
+    setTipologia(editingProperty.tipologia);
+    setPrecioValor(String(editingProperty.precioValor));
+    setSuperficieM2(String(editingProperty.superficieM2));
+    setDormitorios(editingProperty.dormitorios !== undefined ? String(editingProperty.dormitorios) : "");
+    setBanos(editingProperty.banos !== undefined ? String(editingProperty.banos) : "");
+    setUrlReferencia(editingProperty.urlReferencia ?? "");
+    setNotas(editingProperty.notas ?? "");
+    setFeedback(null);
+    setFormOpen(true);
+  }, [editingProperty]);
+
   const matchedPreview = pickedCoords
     ? findNearestHexagon(pickedCoords.lon, pickedCoords.lat, hexagons)
     : null;
 
-  const isFormVisible = formOpen || pickMode || pickedCoords !== null;
+  const isEditing = editingProperty !== null;
+  const isFormVisible = formOpen || isEditing || pickMode || pickedCoords !== null;
 
   const resetForm = () => {
     setTitulo("");
@@ -101,6 +127,7 @@ export function PropertiesPanel({
     onSetPickedCoords(null);
     onSetPickMode(false);
     setFormOpen(false);
+    onCancelEditProperty();
   };
 
   const handleGeocode = async () => {
@@ -144,15 +171,15 @@ export function PropertiesPanel({
     }
 
     const prop: UserProperty = {
-      id: generateUuid(),
+      id: editingProperty ? editingProperty.id : generateUuid(),
       titulo: titulo.trim(),
       direccion: direccion.trim() || `${match.hex.comuna} (punto en mapa)`,
       operacion,
       tipologia,
       precioValor: priceNum,
       superficieM2: m2Num,
-      dormitorios: dormitorios ? Number(dormitorios) : undefined,
-      banos: banos ? Number(banos) : undefined,
+      dormitorios: dormitorios !== "" ? Number(dormitorios) : undefined,
+      banos: banos !== "" ? Number(banos) : undefined,
       urlReferencia: urlReferencia.trim() || undefined,
       notas: notas.trim() || undefined,
       lon: pickedCoords.lon,
@@ -160,9 +187,13 @@ export function PropertiesPanel({
       hexId: match.hex.hex_id,
       codComuna: match.hex.cod_comuna,
       comuna: match.hex.comuna,
-      createdAt: new Date().toISOString(),
+      createdAt: editingProperty ? editingProperty.createdAt : new Date().toISOString(),
     };
-    onAddProperty(prop);
+    if (editingProperty) {
+      onUpdateProperty(prop);
+    } else {
+      onAddProperty(prop);
+    }
     resetForm();
   };
 
@@ -203,10 +234,16 @@ export function PropertiesPanel({
       {isFormVisible && (
         <form
           onSubmit={handleSubmit}
-          className="space-y-2.5 rounded-xl border border-violet-200 bg-violet-50/40 p-3"
+          className={`space-y-2.5 rounded-xl border p-3 ${
+            isEditing
+              ? "border-amber-300 bg-amber-50/40"
+              : "border-violet-200 bg-violet-50/40"
+          }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-violet-900">Agregar propiedad real</span>
+            <span className={`text-[11px] font-semibold ${isEditing ? "text-amber-900" : "text-violet-900"}`}>
+              {isEditing ? "Editar propiedad" : "Agregar propiedad real"}
+            </span>
             <button
               type="button"
               onClick={resetForm}
@@ -372,9 +409,13 @@ export function PropertiesPanel({
 
           <button
             type="submit"
-            className="w-full rounded-lg bg-violet-600 py-1.5 text-xs font-semibold text-white transition hover:bg-violet-700"
+            className={`w-full rounded-lg py-1.5 text-xs font-semibold text-white transition ${
+              isEditing
+                ? "bg-amber-600 hover:bg-amber-700"
+                : "bg-violet-600 hover:bg-violet-700"
+            }`}
           >
-            Guardar propiedad y evaluar
+            {isEditing ? "Guardar cambios" : "Guardar propiedad y evaluar"}
           </button>
         </form>
       )}
@@ -496,17 +537,32 @@ export function PropertiesPanel({
                     {inCompare ? <Check className="h-3 w-3" /> : <Scale className="h-3 w-3" />}
                     {inCompare ? "En comparador" : "Comparar"}
                   </button>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onDeleteProperty(prop.id);
-                    }}
-                    aria-label="Eliminar propiedad"
-                    className="rounded-md p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onStartEditProperty(prop);
+                      }}
+                      title="Editar propiedad"
+                      aria-label="Editar propiedad"
+                      className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium text-slate-500 transition hover:bg-amber-50 hover:text-amber-800"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                      Editar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDeleteProperty(prop.id);
+                      }}
+                      aria-label="Eliminar propiedad"
+                      className="rounded-md p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 </div>
               </div>
             );

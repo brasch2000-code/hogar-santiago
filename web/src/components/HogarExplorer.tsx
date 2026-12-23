@@ -95,6 +95,7 @@ export function HogarExplorer() {
   const [savedProfiles, setSavedProfiles] = useState<SavedProfile[]>([]);
   const [pickMode, setPickMode] = useState(false);
   const [pickedCoords, setPickedCoords] = useState<{ lon: number; lat: number } | null>(null);
+  const [editingPropertyId, setEditingPropertyId] = useState<string | null>(null);
   const [compareList, setCompareList] = useState<CompareItem[]>([]);
   const [compareOpen, setCompareOpen] = useState(false);
 
@@ -489,8 +490,67 @@ export function HogarExplorer() {
       }
       setCompareList((prev) => prev.filter((c) => c.key !== `property:${id}`));
       setSelected((prev) => (prev?.kind === "property" && prev.id === id ? null : prev));
+      setEditingPropertyId((prev) => {
+        if (prev === id) {
+          setPickedCoords(null);
+          setPickMode(false);
+          return null;
+        }
+        return prev;
+      });
     },
     [userProperties, persistProperties, authUser]
+  );
+
+  const editingProperty = useMemo(
+    () => (editingPropertyId ? userProperties.find((p) => p.id === editingPropertyId) ?? null : null),
+    [editingPropertyId, userProperties]
+  );
+
+  const handleStartEditProperty = useCallback((prop: UserProperty) => {
+    setEditingPropertyId(prop.id);
+    setPickedCoords({ lon: prop.lon, lat: prop.lat });
+    setPickMode(false);
+    setSidebarTab("props");
+    setFocusTarget({ lon: prop.lon, lat: prop.lat, zoom: 14.0, nonce: Date.now() });
+  }, []);
+
+  const handleCancelEditProperty = useCallback(() => {
+    setEditingPropertyId(null);
+    setPickedCoords(null);
+    setPickMode(false);
+  }, []);
+
+  const handleUpdateProperty = useCallback(
+    (updated: UserProperty) => {
+      const next = userProperties.map((p) => (p.id === updated.id ? updated : p));
+      persistProperties(next);
+      const client = getSupabaseClient();
+      if (client && authUser) {
+        void upsertCloudProperty(client, authUser.id, updated).catch(() => {
+          setCloudNotice("Propiedad actualizada local (error al subir a Supabase)");
+        });
+      }
+      const hex = resolveHexForProperty(updated);
+      if (hex) {
+        setSelected((prev) =>
+          prev?.kind === "property" && prev.id === updated.id
+            ? { kind: "property", id: updated.id, property: updated, hex }
+            : prev
+        );
+        setCompareList((prev) =>
+          prev.map((c) =>
+            c.key === `property:${updated.id}`
+              ? { kind: "property", key: c.key, property: updated, hex }
+              : c
+          )
+        );
+        setFocusTarget({ lon: updated.lon, lat: updated.lat, zoom: 14.0, nonce: Date.now() });
+      }
+      setEditingPropertyId(null);
+      setCloudNotice("Propiedad actualizada");
+    },
+    [userProperties, persistProperties, authUser, resolveHexForProperty]
   );
 
   const handleSelectProperty = useCallback(
@@ -704,10 +764,14 @@ export function HogarExplorer() {
                 compareFull={compareFull}
                 pickMode={pickMode}
                 pickedCoords={pickedCoords}
+                editingProperty={editingProperty}
                 isCloudSynced={Boolean(authUser)}
                 onSetPickMode={setPickMode}
                 onSetPickedCoords={setPickedCoords}
                 onAddProperty={handleAddProperty}
+                onUpdateProperty={handleUpdateProperty}
+                onStartEditProperty={handleStartEditProperty}
+                onCancelEditProperty={handleCancelEditProperty}
                 onLoadSamples={handleLoadSamples}
                 onDeleteProperty={handleDeleteProperty}
                 onSelectProperty={handleSelectProperty}
@@ -822,6 +886,7 @@ export function HogarExplorer() {
           inCompare={compareKeys.has(selectedCompareKey)}
           compareFull={compareFull}
           onToggleCompare={handleToggleCompareSelected}
+          onEditProperty={handleStartEditProperty}
           onClose={() => setSelected(null)}
           onZoomToComuna={handleZoomToComuna}
         />

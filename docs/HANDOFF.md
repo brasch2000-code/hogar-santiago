@@ -21,7 +21,11 @@ Documento de traspaso autocontenido para continuar el desarrollo en una nueva co
 * `77cf6b6` — Auto-carga de `pipeline/.env` en `04_load_supabase.py` e instalación de `psycopg 3.3.10`.
 * `d4f7ef7` — **Fase 4 verificada:** carga completa de los **25 lotes SQL** en PostGIS (`37` comunas, `2.533` hexágonos, `2.570` `zone_prices`, `8.530` `pois`), RPC espacial y asesores de seguridad verificados.
 * `c53ba28` — **Preparación para deploy en Vercel vía GitHub:** `web/vercel.json`, `.vercelignore`, `web/scripts/sync-data.mjs` resiliente, rama `main` y remoto `origin` (`https://github.com/brasch2000-code/hogar-santiago.git`).
-* *(este commit)* — **Deploy en producción en Vercel verificado:** publicado en **`https://hogar-santiago.vercel.app`** (`prj_FmZphsCJyW5qINShziFCq7fHaUWj`, equipo `brasch2000-codes-projects`, repo `brasch2000-code/hogar-santiago` rama `main`).
+* `5121b64` — **Deploy en producción en Vercel verificado:** publicado en **`https://hogar-santiago.vercel.app`** (`prj_FmZphsCJyW5qINShziFCq7fHaUWj`, equipo `brasch2000-codes-projects`, repo `brasch2000-code/hogar-santiago` rama `main`).
+* *(este commit)* — **Edición de propiedades Pieza B, comparador enriquecido y PDF rediseñado:**
+  * Edición in-place de propiedades desde tarjeta (`PropertiesPanel.tsx`) y ficha derecha (`ZoneDetailDrawer.tsx`), preservando `id`/`createdAt`, recalculando hexágono al mover coordenadas y sincronizando `selected`, `compareList`, `localStorage` y Supabase.
+  * `ComparisonModal.tsx`: conserva intactas todas las secciones previas (Header, Ganador, Radar + Pros/Contras y tabla principal) y agrega 5 secciones detalladas espejo de la ficha derecha (desglose ponderado con aportes, precio + calibración SII 2026 + ficha Pieza B, seguridad ENUSC/CEAD/STOP/Cuadrante, educación PAES/SNED/colegios/jardines y transporte/salud/servicios).
+  * `pdfReport.ts`: rediseño ejecutivo con sanitizador WinAnsi (`pdfSafe`), portada con perfil + tarjeta ganadora + radar + tabla ponderada, matriz comparativa agrupada (`A`–`D`) con `rowPageBreak: "avoid"` y `showHead: "everyPage"`, pros/contras en tabla, nota metodológica de altura dinámica, encabezado ligero (págs. 2+) y pie de página uniforme `Página X de Y`.
 
 **Últimas verificaciones:**
 * Vercel producción (`dpl_AronXfybR3B3gNJAqFdw1ZhRGSie`, commit `c53ba28`) → `READY` en ~39 s:
