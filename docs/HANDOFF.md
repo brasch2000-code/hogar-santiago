@@ -20,9 +20,14 @@ Documento de traspaso autocontenido para continuar el desarrollo en una nueva co
 * `75ccf9e` — **Fase 4:** Supabase `hogar-santiago` (`odayutltdbnmvbucwklo`, `sa-east-1`), esquema PostGIS/RLS/RPC (`init_postgis_schema`), `04_load_supabase.py`, Auth opcional y sincronización nube/local en `web/`.
 * `77cf6b6` — Auto-carga de `pipeline/.env` en `04_load_supabase.py` e instalación de `psycopg 3.3.10`.
 * `d4f7ef7` — **Fase 4 verificada:** carga completa de los **25 lotes SQL** en PostGIS (`37` comunas, `2.533` hexágonos, `2.570` `zone_prices`, `8.530` `pois`), RPC espacial y asesores de seguridad verificados.
-* *(este commit)* — **Preparación para deploy en Vercel vía GitHub:** `web/vercel.json` (headers `Cache-Control` CDN para `/data/*` y `/maplibre-gl-worker.mjs`), `.vercelignore`, `web/scripts/sync-data.mjs` resiliente si `pipeline/data/processed/` no está presente, rama `main` y remoto `origin` (`https://github.com/brasch2000-code/hogar-santiago.git`).
+* `c53ba28` — **Preparación para deploy en Vercel vía GitHub:** `web/vercel.json`, `.vercelignore`, `web/scripts/sync-data.mjs` resiliente, rama `main` y remoto `origin` (`https://github.com/brasch2000-code/hogar-santiago.git`).
+* *(este commit)* — **Deploy en producción en Vercel verificado:** publicado en **`https://hogar-santiago.vercel.app`** (`prj_FmZphsCJyW5qINShziFCq7fHaUWj`, equipo `brasch2000-codes-projects`, repo `brasch2000-code/hogar-santiago` rama `main`).
 
 **Últimas verificaciones:**
+* Vercel producción (`dpl_AronXfybR3B3gNJAqFdw1ZhRGSie`, commit `c53ba28`) → `READY` en ~39 s:
+  * `https://hogar-santiago.vercel.app/` → HTTP `200` (`8.811` B)
+  * `https://hogar-santiago.vercel.app/data/metadata.json` → HTTP `200` (`37` comunas, `2.533` hexágonos, `Cache-Control: public, max-age=3600, stale-while-revalidate=86400`)
+  * `https://hogar-santiago.vercel.app/maplibre-gl-worker.mjs` → HTTP `200` (`506.608` B, `Cache-Control: public, max-age=86400, immutable`)
 * Carga PostGIS (`04_load_supabase.py --mode db`) → `Carga completa (25 archivos aplicados).`
 * Conteos Supabase verificados: `comunas=37`, `hexagons=2533`, `zone_prices=2570` (`37` comuna + `2533` hexagon), `pois=8530` (`colegio=2705`, `parque=1787`, `parvularia=1340`, `farmacia=1224`, `cesfam_consultorio=555`, `supermercado=508`, `hospital_clinica=179`, `metro=127`, `urgencia_sapu_sar=105`).
 * RPC `public.find_nearest_hexagon(-70.6095, -33.4216)` → `hx_13123_1824` (**Providencia**, Metro **Los Leones**, `dist_m=110.8`).
@@ -185,7 +190,12 @@ d:\Hogar\
 2. **Esquema + RLS + RPC aplicados:** `pipeline/sql/001_postgis_schema.sql` aplicado como migración `init_postgis_schema` (`6` tablas con RLS habilitado y `get_advisors(security)` limpio).
 3. **Datos PostGIS cargados y verificados:** `25` lotes SQL aplicados vía `04_load_supabase.py --mode db` → `37` comunas, `2.533` hexágonos, `2.570` `zone_prices`, `8.530` `pois` y RPC `public.find_nearest_hexagon(-70.6095, -33.4216)` operativo (`hx_13123_1824`, Providencia / Metro Los Leones).
 4. **Web integrada con fallback local:** `AuthModal`, `PreferencesPanel` (Mis perfiles guardados), `HogarExplorer` (sync automático al iniciar sesión) y `cloudStorage.ts` listos.
-5. **Deploy en Vercel (en curso):** plugin **Vercel** instalado y conectado al equipo `brasch2000-codes-projects` (GitHub `brasch2000-code`). Falta crear el repo vacío `hogar-santiago` en GitHub, hacer `git push -u origin main`, crear el proyecto en Vercel (`rootDirectory: "web"`, `sourceFilesOutsideRootDirectory: true`, env vars `NEXT_PUBLIC_SUPABASE_URL` y `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`) y verificar el deploy en vivo.
+5. **Deploy en Vercel (COMPLETADO Y EN VIVO):**
+   * **URL de producción:** `https://hogar-santiago.vercel.app`
+   * **Proyecto Vercel:** `hogar-santiago` (`prj_FmZphsCJyW5qINShziFCq7fHaUWj`, equipo `brasch2000-codes-projects`, Node `24.x`, `rootDirectory: "web"`, `sourceFilesOutsideRootDirectory: true`).
+   * **Repositorio GitHub:** `https://github.com/brasch2000-code/hogar-santiago` (rama `main`, autodeploy activo en cada push).
+   * **Variables configuradas** (`production`, `preview`, `development`): `NEXT_PUBLIC_SUPABASE_URL` y `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`.
+   * *Nota:* cada `git push origin main` despliega automáticamente una nueva versión en Vercel.
 
 ### C. Pulidos menores opcionales detectados en QA
 * En viewport apilado (`< 1024px`), la barra inferior `Comparar (N)` puede rozar el borde izquierdo de la leyenda (`bottom-8 right-12`): si el usuario lo nota, ajustar `bottom-20` o compactar la leyenda en pantallas `< 1024px`.
